@@ -38,9 +38,6 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
-    # Phase 1 starts red: every behavior is todo!() until implemented.
-    # Remove this line once the suite is green so regressions fail CI.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
