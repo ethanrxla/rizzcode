@@ -58,13 +58,37 @@ pub struct ModePolicy {
     pub paths: PathPolicy,
 }
 
+impl Action {
+    /// Short text for refusals and logs: `write wc.py`, `exec cargo test`.
+    pub fn describe(&self) -> String {
+        match self {
+            Action::Read { path } => format!("read {}", path.display()),
+            Action::Write { path } => format!("write {}", path.display()),
+            Action::Delete { path } => format!("delete {}", path.display()),
+            Action::Exec { command } => format!("exec {command}"),
+            Action::RunTests => "run the tests".to_owned(),
+            Action::Ask => "ask the user".to_owned(),
+        }
+    }
+}
+
 impl ModePolicy {
     pub fn new(paths: PathPolicy) -> Self {
         Self { paths }
     }
 
     pub fn check(&self, mode: Mode, action: &Action) -> GateDecision {
-        let _ = (mode, action);
-        todo!("R-030..R-033")
+        use crate::gates::Refusal;
+        use crate::paths::PathClass;
+        let allowed = match action {
+            Action::Read { .. } | Action::RunTests | Action::Ask => true,
+            Action::Write { path } | Action::Delete { path } => match mode {
+                Mode::Code => true,
+                Mode::Plan => matches!(self.paths.classify(path), PathClass::Plan | PathClass::Test | PathClass::TestConfig),
+                Mode::Review => self.paths.classify(path) == PathClass::Annotation,
+            },
+            Action::Exec { .. } => mode == Mode::Code,
+        };
+        if allowed { GateDecision::Allow } else { GateDecision::refuse(Refusal::ModeForbids { mode, action: action.describe() }) }
     }
 }

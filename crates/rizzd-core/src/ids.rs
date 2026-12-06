@@ -27,15 +27,18 @@ impl ReqId {
 
     /// Parse `R-<digits>`.
     pub fn parse(s: &str) -> Result<Self, IdError> {
-        let _ = s;
-        todo!("R-009")
+        let err = || IdError(s.to_owned());
+        let digits = s.strip_prefix("R-").ok_or_else(err)?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(err());
+        }
+        digits.parse().map(Self).map_err(|_| err())
     }
 }
 
 impl fmt::Display for ReqId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = f;
-        todo!("R-009")
+        write!(f, "R-{:03}", self.0)
     }
 }
 
