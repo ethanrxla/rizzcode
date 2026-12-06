@@ -67,7 +67,7 @@ async fn test_r215_an_invalid_lock_file_stops_the_run_before_the_model() {
     commit(root);
     let model = WcModel::new(vec![call("t1", "run_tests", json!({}))]);
     let daemon = Daemon::open(root, options(model.clone())).await.unwrap();
-    let err = daemon.run_task(&TaskId::new("T-001")).await.err().expect("an invalid lock file fails the run");
+    let err = daemon.run_task(&TaskId::new("T-001")).await.expect_err("an invalid lock file fails the run");
     assert!(err.to_string().contains("locks.json"), "{err}");
     assert!(model.requests.lock().unwrap().is_empty());
 }

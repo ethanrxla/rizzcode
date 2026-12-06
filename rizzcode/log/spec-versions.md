@@ -556,17 +556,17 @@ index 3ed0dd2..70a15ca 100644
 +    assert!(!events.iter().any(|e| matches!(e, RunEvent::GateRefused { .. })), "{events:?}");
 +}
 diff --git a/crates/rizzd-core/tests/gates.rs b/crates/rizzd-core/tests/gates.rs
-index f384b37..b8fcee6 100644
+index f384b37..f9ca002 100644
 --- a/crates/rizzd-core/tests/gates.rs
 +++ b/crates/rizzd-core/tests/gates.rs
-@@ -3,6 +3,7 @@
- 
+@@ -4,6 +4,7 @@
  use rizzd_core::gates::{GateDecision, GateStack, GreenGate, RedGate, Refusal, SpecGate, StepVerdict};
  use rizzd_core::guard::{TestGuard, TestLock};
-+use rizzd_core::locks::LockGuard;
  use rizzd_core::ids::{ReqId, TaskId, TestName};
++use rizzd_core::locks::LockGuard;
  use rizzd_core::mode::{Action, Mode, ModePolicy};
  use rizzd_core::paths::PathPolicy;
+ use rizzd_core::project::{Task, TaskStatus};
 @@ -169,6 +170,7 @@ fn stack(dir: &Path, mode: Mode) -> GateStack {
          root: dir.to_path_buf(),
          mode,
@@ -768,10 +768,10 @@ index 0000000..f76b86a
 +}
 diff --git a/crates/rizzd/tests/locks.rs b/crates/rizzd/tests/locks.rs
 new file mode 100644
-index 0000000..3ed0b35
+index 0000000..9c1e0dd
 --- /dev/null
 +++ b/crates/rizzd/tests/locks.rs
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,107 @@
 +//! Code locks in a daemon run (R-215) and the lock commands (R-217).
 +//! Marker lines are built from strings so that this file holds no marker line.
 +
@@ -827,7 +827,8 @@ index 0000000..3ed0b35
 +    assert!(!root.join("README.md").exists());
 +
 +    let replies = model.tool_replies();
-+    let reply = |id: &str| replies.iter().find(|(c, _)| c == id).map(|(_, r)| r.clone()).unwrap_or_else(|| panic!("no reply to {id}: {replies:?}"));
++    let reply =
++        |id: &str| replies.iter().find(|(c, _)| c == id).map(|(_, r)| r.clone()).unwrap_or_else(|| panic!("no reply to {id}: {replies:?}"));
 +    assert!(reply("r1").contains("README.md"), "{}", reply("r1"));
 +    assert!(reply("w1").contains("lines"), "{}", reply("w1"));
 +}
@@ -840,7 +841,7 @@ index 0000000..3ed0b35
 +    commit(root);
 +    let model = WcModel::new(vec![call("t1", "run_tests", json!({}))]);
 +    let daemon = Daemon::open(root, options(model.clone())).await.unwrap();
-+    let err = daemon.run_task(&TaskId::new("T-001")).await.err().expect("an invalid lock file fails the run");
++    let err = daemon.run_task(&TaskId::new("T-001")).await.expect_err("an invalid lock file fails the run");
 +    assert!(err.to_string().contains("locks.json"), "{err}");
 +    assert!(model.requests.lock().unwrap().is_empty());
 +}
