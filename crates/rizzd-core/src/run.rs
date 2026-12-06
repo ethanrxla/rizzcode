@@ -13,8 +13,8 @@
 use crate::gates::{GateDecision, GreenGate, Refusal, StepVerdict};
 use crate::ids::TestName;
 use crate::results::{TestOutcome, TestResults};
-use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunConfig {
@@ -127,7 +127,8 @@ impl RunMachine {
 
     /// Apply one event. On error the state is unchanged.
     pub fn handle(&mut self, event: RunEventIn) -> Result<&RunState, TransitionError> {
-        let bad = |state: &RunState, event: &RunEventIn| TransitionError { state: state.name().to_owned(), event: event_name(event).to_owned() };
+        let bad =
+            |state: &RunState, event: &RunEventIn| TransitionError { state: state.name().to_owned(), event: event_name(event).to_owned() };
         if self.state.is_terminal() {
             return Err(bad(&self.state, &event));
         }

@@ -146,8 +146,8 @@ impl Project {
 
         let spec_text = required(SPEC_PATH)?;
         let spec = MasterSpec::parse(&spec_text).map_err(|source| ProjectError::Spec { path: root.join(SPEC_PATH), source })?;
-        let test_map =
-            TestMap::from_json(&required(TEST_MAP_PATH)?).map_err(|source| ProjectError::TestMap { path: root.join(TEST_MAP_PATH), source })?;
+        let test_map = TestMap::from_json(&required(TEST_MAP_PATH)?)
+            .map_err(|source| ProjectError::TestMap { path: root.join(TEST_MAP_PATH), source })?;
         let tasks = serde_json::from_str::<TaskList>(&required(TASKS_PATH)?).map_err(|e| invalid(TASKS_PATH, &e))?;
         let config = match read(PROJECT_CONFIG_PATH)? {
             Some(s) => serde_json::from_str(&s).map_err(|e| invalid(PROJECT_CONFIG_PATH, &e))?,

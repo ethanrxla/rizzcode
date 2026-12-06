@@ -60,6 +60,16 @@ impl TestResults {
         self.len() == 0
     }
 
+    /// Every result, ascending by name.
+    pub fn iter(&self) -> impl Iterator<Item = (&TestName, &TestOutcome)> {
+        self.outcomes.iter()
+    }
+
+    /// How many tests passed.
+    pub fn passed_count(&self) -> usize {
+        self.outcomes.values().filter(|o| matches!(o, TestOutcome::Passed)).count()
+    }
+
     /// Parse a JUnit XML report (pytest `--junitxml`, cargo-nextest, jest-junit).
     /// Each `<testcase name=..>` becomes one result: a `<failure>` or `<error>`
     /// child is `Failed` (its `message` attribute kept), `<skipped>` is

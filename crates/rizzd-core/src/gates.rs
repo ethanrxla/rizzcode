@@ -7,10 +7,10 @@ use crate::mode::{Action, Mode, ModePolicy};
 use crate::paths::{PathClass, PathPolicy};
 use crate::project::Task;
 use crate::results::{TestOutcome, TestResults};
-use std::collections::BTreeSet;
 use crate::spec::MasterSpec;
 use crate::testmap::TestMap;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -249,6 +249,5 @@ pub fn is_inside_root(rel_path: &Path) -> bool {
     if text.starts_with('/') || text.starts_with('\\') || text.as_bytes().get(1) == Some(&b':') {
         return false;
     }
-    rel_path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-        && !text.split(['/', '\\']).any(|seg| seg == "..")
+    rel_path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) && !text.split(['/', '\\']).any(|seg| seg == "..")
 }
