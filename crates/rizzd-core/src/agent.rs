@@ -12,6 +12,7 @@ use crate::events::{EventSink, RunEvent};
 use crate::gates::{GateDecision, GateStack, GreenGate, RedGate, Refusal, SpecGate, StepVerdict};
 use crate::guard::{TestGuard, TestLock};
 use crate::ids::{CheckpointId, ReqId, RunId, TaskId, TestName};
+use crate::locks::LockGuard;
 use crate::mode::{Mode, ModePolicy};
 use crate::model::{ChatMessage, ChatRequest, RouteKind, Router, ToolCallRequest, ToolSpec};
 use crate::project::{Project, TaskStatus};
@@ -180,6 +181,7 @@ impl AgentLoop {
             root: project.root.clone(),
             mode,
             mode_policy: ModePolicy::new(project.paths.clone()),
+            locks: LockGuard::default(),
             guard: TestGuard::new(lock, project.paths.clone()),
             red: RedGate::new(task_tests.clone(), project.paths.clone()),
         };

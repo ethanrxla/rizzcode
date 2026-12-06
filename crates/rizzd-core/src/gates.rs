@@ -3,6 +3,7 @@
 
 use crate::guard::{EditKind, TestGuard};
 use crate::ids::{ReqId, TestName};
+use crate::locks::LockGuard;
 use crate::mode::{Action, Mode, ModePolicy};
 use crate::paths::{PathClass, PathPolicy};
 use crate::project::Task;
@@ -75,6 +76,11 @@ pub enum Refusal {
     },
     /// A spec or test change that has not been approved.
     ChangeNotApproved,
+    /// A path the user locked, or a locked block (its first and last lines).
+    Locked {
+        path: PathBuf,
+        lines: Option<(usize, usize)>,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -102,6 +108,7 @@ impl fmt::Display for Refusal {
             }
             Refusal::OutsideRoot { path } => write!(f, "{} is outside the project root.", path.display()),
             Refusal::ChangeNotApproved => f.write_str("This spec or test change has not been approved by the user."),
+            Refusal::Locked { .. } => unimplemented!("R-214"),
         }
     }
 }
@@ -209,6 +216,7 @@ pub struct GateStack {
     pub root: PathBuf,
     pub mode: Mode,
     pub mode_policy: ModePolicy,
+    pub locks: LockGuard,
     pub guard: TestGuard,
     pub red: RedGate,
 }
