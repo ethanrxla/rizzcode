@@ -74,10 +74,10 @@ Tests:
 ```diff
 diff --git a/crates/rizzd-core/tests/progress.rs b/crates/rizzd-core/tests/progress.rs
 new file mode 100644
-index 0000000..e6783d1
+index 0000000..e8d5e18
 --- /dev/null
 +++ b/crates/rizzd-core/tests/progress.rs
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,127 @@
 +//! Progress report: R-210.
 +
 +use rizzd_core::ids::{ReqId, TaskId, TestName};
@@ -157,7 +157,11 @@ index 0000000..e6783d1
 +    let map = map();
 +    for run in [
 +        results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Skipped), ("test_r002_a", TestOutcome::Passed)]),
-+        results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Passed), ("test_r002_a", TestOutcome::Failed { message: None })]),
++        results(&[
++            ("test_r001_a", TestOutcome::Passed),
++            ("test_r001_b", TestOutcome::Passed),
++            ("test_r002_a", TestOutcome::Failed { message: None }),
++        ]),
 +        results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Passed), ("test_r002_a", TestOutcome::Passed)]),
 +        TestResults::new(),
 +    ] {
