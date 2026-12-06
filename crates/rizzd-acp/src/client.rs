@@ -10,6 +10,8 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::{Agent, ByteStreams, Client, Error as RpcError, UntypedMessage};
 use rizzd_core::events::{EventSink, RunEvent};
 use rizzd_core::gates::{GateDecision, GateStack, Refusal};
+use rizzd_core::guard::EditKind;
+use rizzd_core::locks::{LockGuard, locked_blocks, project_files};
 use rizzd_core::mode::Action;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -63,6 +65,9 @@ pub struct ExternalAgent {
     agent_name: Option<String>,
     /// Locked test files' contents when the session started.
     snapshot: std::sync::Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Contents of the files the user locked, or that held locked blocks,
+    /// when the session started (R-216).
+    lock_snapshot: std::sync::Mutex<BTreeMap<String, Vec<u8>>>,
     /// Dropping this ends the connection.
     _stop: oneshot::Sender<()>,
     /// The agent process, when rizzd started it; killed on drop.
@@ -167,7 +172,17 @@ impl ExternalAgent {
             return Err(AcpError::UnsupportedProtocol(version));
         }
         let agent_name = response.pointer("/agentInfo/name").and_then(Value::as_str).map(str::to_owned);
-        Ok(Self { config, gates, events, conn, agent_name, snapshot: std::sync::Mutex::new(BTreeMap::new()), _stop: stop_tx, child: None })
+        Ok(Self {
+            config,
+            gates,
+            events,
+            conn,
+            agent_name,
+            snapshot: std::sync::Mutex::new(BTreeMap::new()),
+            lock_snapshot: std::sync::Mutex::new(BTreeMap::new()),
+            _stop: stop_tx,
+            child: None,
+        })
     }
 
     /// Start `command[0]` with the remaining args, talking ACP over its stdio.
@@ -218,6 +233,8 @@ impl ExternalAgent {
         let locked: Vec<String> = self.gates.lock().await.guard.lock().files.keys().cloned().collect();
         let snapshot = locked.into_iter().filter_map(|rel| std::fs::read(root.join(&rel)).ok().map(|bytes| (rel, bytes))).collect();
         *self.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = snapshot;
+        let guard = self.gates.lock().await.locks.clone();
+        *self.lock_snapshot.lock().unwrap_or_else(|e| e.into_inner()) = lock_snapshot(root, &guard);
         Ok(response.session_id.to_string())
     }
 
@@ -229,8 +246,11 @@ impl ExternalAgent {
         let request: PromptRequest =
             typed(json!({"sessionId": session_id, "prompt": [{"type": "text", "text": text}]})).map_err(rpc_error)?;
         let result = self.conn.send_request(request).block_task().await;
-        // Whatever the agent did with its own tools, locked tests come back.
+        // Whatever the agent did with its own tools, locked tests and the
+        // user's locked files and blocks come back.
         self.restore_locked_tests();
+        let guard = self.gates.lock().await.locks.clone();
+        self.restore_locks(&guard);
         let response = result.map_err(rpc_error)?;
         let reason = serde_json::to_value(response.stop_reason).map_err(|e| AcpError::Protocol(e.to_string()))?;
         reason.as_str().map(str::to_owned).ok_or_else(|| AcpError::Protocol(format!("stop reason {reason} is not a string")))
@@ -244,6 +264,37 @@ impl ExternalAgent {
     /// Whether rizzd started the agent process itself.
     pub fn owns_process(&self) -> bool {
         self.child.is_some()
+    }
+
+    /// R-216: remove files created under locked paths, and put back every
+    /// snapshotted file that changed in a way the lock guard refuses.
+    fn restore_locks(&self, guard: &LockGuard) {
+        let root = &self.config.project_root;
+        let snapshot = self.lock_snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        let emit = |refusal: Refusal| self.events.emit(RunEvent::GateRefused { call_id: None, refusal });
+        for rel in project_files(root).unwrap_or_default() {
+            if guard.locks().is_locked(Path::new(&rel)) && !snapshot.contains_key(&rel) && std::fs::remove_file(root.join(&rel)).is_ok() {
+                emit(Refusal::Locked { path: PathBuf::from(rel), lines: None });
+            }
+        }
+        for (rel, bytes) in snapshot.iter() {
+            let path = root.join(rel);
+            let now = std::fs::read(&path).ok();
+            if now.as_deref() == Some(bytes.as_slice()) {
+                continue;
+            }
+            let old = String::from_utf8_lossy(bytes);
+            let new = now.as_ref().map(|b| String::from_utf8_lossy(b).into_owned());
+            let kind = if now.is_some() { EditKind::Modify } else { EditKind::Delete };
+            if let GateDecision::Refuse { refusal } = guard.check_edit(Path::new(rel), kind, Some(&old), new.as_deref()) {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::write(&path, bytes).is_ok() {
+                    emit(refusal);
+                }
+            }
+        }
     }
 
     /// Put back every snapshotted locked test whose content changed or that
@@ -263,6 +314,21 @@ impl ExternalAgent {
             }
         }
     }
+}
+
+/// The contents of every project file that the lock file locks or that holds
+/// locked blocks.
+fn lock_snapshot(root: &Path, guard: &LockGuard) -> BTreeMap<String, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    for rel in project_files(root).unwrap_or_default() {
+        let Ok(bytes) = std::fs::read(root.join(&rel)) else { continue };
+        let keep = guard.locks().is_locked(Path::new(&rel))
+            || std::str::from_utf8(&bytes).is_ok_and(|text| text.contains("rizzcode:") && !locked_blocks(text).is_empty());
+        if keep {
+            out.insert(rel, bytes);
+        }
+    }
+    out
 }
 
 impl Ctx {

@@ -20,6 +20,7 @@ use rizzd_core::agent::RunOutcome;
 use rizzd_core::checkpoint::{CheckpointError, Checkpointer};
 use rizzd_core::guard::TestLock;
 use rizzd_core::ids::{RunId, TaskId};
+use rizzd_core::locks::{CodeLocks, locked_blocks, project_files};
 use rizzd_core::project::{Project, ROUTER_PATH, TEST_LOCK_PATH};
 use rizzd_core::questions::{CardKind, QuestionCard, QuestionError, UserChannel, UserResponse};
 use rizzd_core::testmap::spec_check;
@@ -60,6 +61,18 @@ pub enum Command {
         #[arg(long)]
         run: String,
     },
+    /// Lock files or folders (a trailing `/`) so that no agent changes them.
+    Lock {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
+    /// Remove locks added with `rizzd lock`.
+    Unlock {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
+    /// List the locked paths and every locked block in the project.
+    Locks,
 }
 
 #[derive(Debug, Subcommand)]
@@ -79,6 +92,9 @@ pub async fn run(cli: Cli) -> i32 {
         Command::Tests { action: TestsAction::Lock } => lock_tests(&root),
         Command::Tests { action: TestsAction::Verify } => verify_tests(&root),
         Command::Restore { run } => restore(&root, &run).await,
+        Command::Lock { paths } => lock_paths(&root, &paths),
+        Command::Unlock { paths } => unlock_paths(&root, &paths),
+        Command::Locks => list_locks(&root),
     };
     match result {
         Ok(code) => code,
@@ -121,6 +137,57 @@ fn check(root: &Path) -> Exit {
         println!("{id}: in tests.map.json but not in the spec");
     }
     Ok(1)
+}
+
+/// R-217: `rizzd lock <path>...`.
+fn lock_paths(root: &Path, paths: &[String]) -> Exit {
+    let mut locks = CodeLocks::load(root).map_err(|e| e.to_string())?;
+    for p in paths {
+        locks.add(p);
+    }
+    locks.save(root).map_err(|e| e.to_string())?;
+    for p in paths {
+        println!("locked {}", stored_pattern(p));
+    }
+    Ok(0)
+}
+
+/// R-217: `rizzd unlock <path>...`.
+fn unlock_paths(root: &Path, paths: &[String]) -> Exit {
+    let mut locks = CodeLocks::load(root).map_err(|e| e.to_string())?;
+    let mut code = 0;
+    for p in paths {
+        if locks.remove(p) {
+            println!("unlocked {}", stored_pattern(p));
+        } else {
+            println!("not locked: {p}");
+            code = 1;
+        }
+    }
+    locks.save(root).map_err(|e| e.to_string())?;
+    Ok(code)
+}
+
+/// R-217: `rizzd locks`.
+fn list_locks(root: &Path) -> Exit {
+    let locks = CodeLocks::load(root).map_err(|e| e.to_string())?;
+    for p in locks.patterns() {
+        println!("path {p}");
+    }
+    for rel in project_files(root).map_err(|e| e.to_string())? {
+        let Ok(text) = std::fs::read_to_string(root.join(&rel)) else { continue };
+        for b in locked_blocks(&text) {
+            println!("block {rel}:{}-{}", b.first_line, b.last_line);
+        }
+    }
+    Ok(0)
+}
+
+/// A path as the lock file stores it.
+fn stored_pattern(p: &str) -> String {
+    let mut one = CodeLocks::default();
+    one.add(p);
+    one.patterns()[0].clone()
 }
 
 async fn run_tasks(root: &Path, task: Option<String>) -> Exit {

@@ -12,7 +12,7 @@ use crate::events::{EventSink, RunEvent};
 use crate::gates::{GateDecision, GateStack, GreenGate, RedGate, Refusal, SpecGate, StepVerdict};
 use crate::guard::{TestGuard, TestLock};
 use crate::ids::{CheckpointId, ReqId, RunId, TaskId, TestName};
-use crate::locks::LockGuard;
+use crate::locks::{CodeLocks, LockGuard};
 use crate::mode::{Mode, ModePolicy};
 use crate::model::{ChatMessage, ChatRequest, RouteKind, Router, ToolCallRequest, ToolSpec};
 use crate::project::{Project, TaskStatus};
@@ -141,6 +141,7 @@ impl AgentLoop {
         let d = &self.deps;
         let project = &d.project;
         let task = project.tasks.get(task_id).ok_or_else(|| LoopError::UnknownTask(task_id.clone()))?.clone();
+        let locks = CodeLocks::load(&project.root).map_err(other)?;
         d.events.emit(RunEvent::RunStarted { run: run.clone(), task: task_id.clone(), mode });
 
         let mut machine = RunMachine::new(RunConfig {
@@ -181,7 +182,7 @@ impl AgentLoop {
             root: project.root.clone(),
             mode,
             mode_policy: ModePolicy::new(project.paths.clone()),
-            locks: LockGuard::default(),
+            locks: LockGuard::new(locks),
             guard: TestGuard::new(lock, project.paths.clone()),
             red: RedGate::new(task_tests.clone(), project.paths.clone()),
         };

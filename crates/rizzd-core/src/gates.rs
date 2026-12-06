@@ -108,7 +108,17 @@ impl fmt::Display for Refusal {
             }
             Refusal::OutsideRoot { path } => write!(f, "{} is outside the project root.", path.display()),
             Refusal::ChangeNotApproved => f.write_str("This spec or test change has not been approved by the user."),
-            Refusal::Locked { .. } => unimplemented!("R-214"),
+            Refusal::Locked { path, lines: None } => write!(
+                f,
+                "{} is locked by the user: agents may not create, change or delete it. Ask the user to unlock it if it must change.",
+                path.display()
+            ),
+            Refusal::Locked { path, lines: Some((first, last)) } => write!(
+                f,
+                "{} lines {first}-{last} are a block the user locked: keep those lines exactly as they are (moving the whole block is fine). \
+                 Ask the user to unlock it if it must change.",
+                path.display()
+            ),
         }
     }
 }
@@ -211,7 +221,8 @@ impl GreenGate {
 }
 
 /// The gates every planned action passes through, in order: mode policy,
-/// then for writes and deletes the test guard, then the red gate.
+/// then for writes and deletes the lock guard and the test guard, then the
+/// red gate.
 pub struct GateStack {
     pub root: PathBuf,
     pub mode: Mode,
@@ -242,6 +253,11 @@ impl GateStack {
             Action::Delete { path } => (path, EditKind::Delete),
             _ => return GateDecision::Allow,
         };
+        let old = std::fs::read_to_string(self.root.join(path)).ok();
+        let decision = self.locks.check_edit(path, kind, old.as_deref(), content);
+        if !decision.is_allowed() {
+            return decision;
+        }
         let decision = self.guard.check_edit(path, kind, content);
         if !decision.is_allowed() {
             return decision;
