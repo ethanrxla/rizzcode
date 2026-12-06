@@ -24,6 +24,7 @@ pub mod memory;
 pub mod mode;
 pub mod model;
 pub mod paths;
+pub mod progress;
 pub mod project;
 pub mod questions;
 pub mod results;

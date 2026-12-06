@@ -1,0 +1,133 @@
+{
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Spec parsing and requirement IDs",
+      "requirements": ["R-001", "R-002", "R-003", "R-004", "R-005", "R-006", "R-007", "R-008", "R-009"],
+      "status": "done"
+    },
+    {
+      "id": "T-002",
+      "title": "Test map, spec check, coverage and test results",
+      "requirements": ["R-010", "R-011", "R-012", "R-013", "R-014", "R-015", "R-016", "R-017", "R-018"],
+      "status": "done"
+    },
+    {
+      "id": "T-003",
+      "title": "Path classes",
+      "requirements": ["R-020", "R-021", "R-022", "R-023", "R-024"],
+      "status": "done"
+    },
+    {
+      "id": "T-004",
+      "title": "Mode policy",
+      "requirements": ["R-030", "R-031", "R-032", "R-033"],
+      "status": "done"
+    },
+    {
+      "id": "T-005",
+      "title": "Spec, red and green gates and the gate stack",
+      "requirements": ["R-040", "R-041", "R-042", "R-043", "R-044", "R-045", "R-046", "R-047", "R-048", "R-049", "R-050"],
+      "status": "done"
+    },
+    {
+      "id": "T-006",
+      "title": "Test guard and test lock",
+      "requirements": ["R-051", "R-052", "R-053", "R-054", "R-055", "R-056"],
+      "status": "done"
+    },
+    {
+      "id": "T-007",
+      "title": "Change flow",
+      "requirements": ["R-060", "R-061", "R-062", "R-063", "R-064"],
+      "status": "done"
+    },
+    {
+      "id": "T-008",
+      "title": "Run state machine",
+      "requirements": ["R-070", "R-071", "R-072", "R-073", "R-074", "R-075", "R-076", "R-077", "R-078"],
+      "status": "done"
+    },
+    {
+      "id": "T-009",
+      "title": "Agent loop",
+      "requirements": ["R-080", "R-081", "R-082", "R-083", "R-084", "R-085", "R-086", "R-087", "R-088", "R-089", "R-090", "R-091", "R-092", "R-093", "R-094", "R-095", "R-096", "R-097", "R-098", "R-099"],
+      "status": "done"
+    },
+    {
+      "id": "T-010",
+      "title": "Built-in tools",
+      "requirements": ["R-100", "R-101", "R-102", "R-103", "R-104"],
+      "status": "done"
+    },
+    {
+      "id": "T-011",
+      "title": "Test runner and project files",
+      "requirements": ["R-110", "R-111", "R-112", "R-113", "R-114"],
+      "status": "done"
+    },
+    {
+      "id": "T-012",
+      "title": "Question cards",
+      "requirements": ["R-120", "R-121", "R-122", "R-123", "R-124", "R-125", "R-126", "R-127", "R-128", "R-129"],
+      "status": "done"
+    },
+    {
+      "id": "T-013",
+      "title": "Run log, changelog, version log and memory",
+      "requirements": ["R-130", "R-131", "R-132", "R-133", "R-134", "R-135", "R-136", "R-137"],
+      "status": "done"
+    },
+    {
+      "id": "T-014",
+      "title": "Git checkpoints",
+      "requirements": ["R-140", "R-141", "R-142", "R-143", "R-144", "R-145", "R-146", "R-147", "R-148", "R-149"],
+      "status": "done"
+    },
+    {
+      "id": "T-015",
+      "title": "Router and model providers",
+      "requirements": ["R-150", "R-151", "R-152", "R-153", "R-154", "R-155", "R-156", "R-157", "R-158", "R-159"],
+      "status": "done"
+    },
+    {
+      "id": "T-016",
+      "title": "rizzd as an ACP agent",
+      "requirements": ["R-160", "R-161", "R-162", "R-163", "R-164", "R-165", "R-166", "R-167"],
+      "status": "done"
+    },
+    {
+      "id": "T-017",
+      "title": "rizzd as an ACP client",
+      "requirements": ["R-170", "R-171", "R-172", "R-173", "R-174", "R-175", "R-176", "R-177"],
+      "status": "done"
+    },
+    {
+      "id": "T-018",
+      "title": "rizzd's MCP server",
+      "requirements": ["R-180", "R-181", "R-182", "R-183", "R-184", "R-185", "R-186", "R-187", "R-188", "R-189"],
+      "status": "done"
+    },
+    {
+      "id": "T-019",
+      "title": "Outside MCP servers",
+      "requirements": ["R-190", "R-191", "R-192", "R-193", "R-194", "R-195"],
+      "status": "done"
+    },
+    {
+      "id": "T-020",
+      "title": "The daemon and the command line",
+      "requirements": ["R-200", "R-201", "R-202", "R-205", "R-206", "R-207", "R-208", "R-209"],
+      "status": "done"
+    },
+    {
+      "id": "T-021",
+      "title": "Progress report and rizzd status",
+      "requirements": ["R-210", "R-211"],
+      "depends_on": [
+        "T-020"
+      ],
+      "status": "todo"
+    }
+  ]
+}
