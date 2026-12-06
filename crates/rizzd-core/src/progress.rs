@@ -43,15 +43,36 @@ pub struct Progress {
 impl Progress {
     /// How many requirements are `Done`.
     pub fn done(&self) -> usize {
-        unimplemented!("R-210")
+        self.requirements.iter().filter(|r| r.state == RequirementState::Done).count()
     }
 
     /// How many requirements the spec has.
     pub fn total(&self) -> usize {
-        unimplemented!("R-210")
+        self.requirements.len()
+    }
+
+    /// True when every requirement is `Done`.
+    pub fn is_complete(&self) -> bool {
+        self.done() == self.total()
     }
 }
 
-pub fn progress_report(_spec: &MasterSpec, _map: &TestMap, _results: &TestResults, _tasks: &TaskList) -> Progress {
-    unimplemented!("R-210")
+pub fn progress_report(spec: &MasterSpec, map: &TestMap, results: &TestResults, tasks: &TaskList) -> Progress {
+    let requirements = spec
+        .requirements
+        .iter()
+        .map(|r| {
+            let mapped = map.tests_for(r.id);
+            let not_passing: Vec<TestName> = mapped.iter().filter(|t| !results.passed(t)).cloned().collect();
+            let state = if mapped.is_empty() {
+                RequirementState::Untested
+            } else if not_passing.is_empty() {
+                RequirementState::Done
+            } else {
+                RequirementState::Failing { tests: not_passing }
+            };
+            RequirementProgress { id: r.id, title: r.title.clone(), state }
+        })
+        .collect();
+    Progress { revision: spec.revision, requirements, next_task: tasks.next_ready().cloned() }
 }
