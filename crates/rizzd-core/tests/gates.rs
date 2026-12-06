@@ -4,6 +4,7 @@
 use rizzd_core::gates::{GateDecision, GateStack, GreenGate, RedGate, Refusal, SpecGate, StepVerdict};
 use rizzd_core::guard::{TestGuard, TestLock};
 use rizzd_core::ids::{ReqId, TaskId, TestName};
+use rizzd_core::locks::LockGuard;
 use rizzd_core::mode::{Action, Mode, ModePolicy};
 use rizzd_core::paths::PathPolicy;
 use rizzd_core::project::{Task, TaskStatus};
@@ -169,6 +170,7 @@ fn stack(dir: &Path, mode: Mode) -> GateStack {
         root: dir.to_path_buf(),
         mode,
         mode_policy: ModePolicy::default(),
+        locks: LockGuard::default(),
         guard: TestGuard::new(lock, PathPolicy::default()),
         red: RedGate::new(vec![t("test_r001_a")], PathPolicy::default()),
     }
