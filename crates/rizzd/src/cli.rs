@@ -20,9 +20,11 @@ use rizzd_core::agent::RunOutcome;
 use rizzd_core::checkpoint::{CheckpointError, Checkpointer};
 use rizzd_core::guard::TestLock;
 use rizzd_core::ids::{RunId, TaskId};
+use rizzd_core::progress::{RequirementState, progress_report};
 use rizzd_core::project::{Project, ROUTER_PATH, TEST_LOCK_PATH};
 use rizzd_core::questions::{CardKind, QuestionCard, QuestionError, UserChannel, UserResponse};
 use rizzd_core::testmap::spec_check;
+use rizzd_core::testrun::{CommandTestRunner, TestRunner};
 use rizzd_git::GitCheckpointer;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,6 +43,8 @@ pub struct Cli {
 pub enum Command {
     /// Check the master spec, test map and readiness.
     Check,
+    /// Run the tests and show how far the code is along its spec.
+    Status,
     /// Run a task, or every ready task.
     Run {
         #[arg(long)]
@@ -73,6 +77,7 @@ pub async fn run(cli: Cli) -> i32 {
     let root = cli.project;
     let result = match cli.command {
         Command::Check => check(&root),
+        Command::Status => status(&root).await,
         Command::Run { task } => run_tasks(&root, task).await,
         Command::Acp => serve_acp(&root).await,
         Command::Mcp => serve_mcp(&root).await,
@@ -121,6 +126,30 @@ fn check(root: &Path) -> Exit {
         println!("{id}: in tests.map.json but not in the spec");
     }
     Ok(1)
+}
+
+/// R-211: run the tests once and print the progress report.
+async fn status(root: &Path) -> Exit {
+    let project = load(root)?;
+    let runner = CommandTestRunner::from_command(&project.config.test_command);
+    let results = runner.run(root).await.map_err(|e| e.to_string())?;
+    let report = progress_report(&project.spec, &project.test_map, &results, &project.tasks);
+    for r in &report.requirements {
+        match &r.state {
+            RequirementState::Done => println!("✓ {} {}", r.id, r.title),
+            RequirementState::Failing { tests } => {
+                let names: Vec<&str> = tests.iter().map(|t| t.as_str()).collect();
+                println!("✗ {} {} (failing: {})", r.id, r.title, names.join(", "))
+            }
+            RequirementState::Untested => println!("? {} {} (no test)", r.id, r.title),
+        }
+    }
+    println!("spec r{}: {}/{} requirements done", report.revision, report.done(), report.total());
+    match &report.next_task {
+        Some(t) => println!("next: {} {}", t.id, t.title),
+        None => println!("next: none"),
+    }
+    Ok(if report.is_complete() { 0 } else { 1 })
 }
 
 async fn run_tasks(root: &Path, task: Option<String>) -> Exit {
