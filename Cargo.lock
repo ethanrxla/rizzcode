@@ -1792,6 +1792,7 @@ dependencies = [
  "agent-client-protocol",
  "async-trait",
  "rizzd-core",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
