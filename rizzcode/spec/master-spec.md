@@ -14,7 +14,7 @@ rizzd is the RizzCode agent daemon, Phase 1 of RizzCode: a Rust daemon with no U
 - No code is written before a requirement and a failing test exist for it; the spec and the tests change only together, through the change flow, with a human approving both.
 - The tests under `crates/*/tests/**`, this spec and `rizzcode/tests.map.json` are locked by hash; agents never edit them to get green.
 - Phase 1 has no UI: rizzd is driven from the terminal, over ACP and over MCP.
-- License: Apache-2.0; every dependency must be compatible.
+- License: AGPL-3.0-only; every dependency must be compatible with it, and code taken from other projects keeps its own license files and copyright notices.
 - The end-to-end tests need `git` and Python 3 with pytest (`RIZZD_TEST_PYTHON`).
 
 ## Requirements

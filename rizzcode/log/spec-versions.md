@@ -1,12 +1,12 @@
 # Spec versions
 
-## r1 -> r2: Add R-210 (progress report) and R-211 (`rizzd status`), so that rizzd can say, from the spec, the test map and one test run, which requirements are done, which fail, which have no test, and which task is next.
+## r1 -> r2: Add R-210 (progress report) and R-211 (`rizzd status`), so that rizzd can say, from the spec, the test map and one test run, which requirements are done, which fail, which have no test, and which task is next; and move the license constraint from Apache-2.0 to AGPL-3.0-only, as the product spec decided on Dec 5.
 
 Spec:
 
 ```diff
 diff --git a/rizzcode/spec/master-spec.md b/rizzcode/spec/master-spec.md
-index 57ff94c..b26e5ca 100644
+index 57ff94c..eb734b0 100644
 --- a/rizzcode/spec/master-spec.md
 +++ b/rizzcode/spec/master-spec.md
 @@ -1,5 +1,5 @@
@@ -16,6 +16,15 @@ index 57ff94c..b26e5ca 100644
  
  ## Goal
  rizzd is the RizzCode agent daemon, Phase 1 of RizzCode: a Rust daemon with no UI that takes a project's master spec and locked unit test suite and builds the code task by task, red then green, behind a spec gate, a red gate, a green gate, a test guard and a mode policy, writing a git checkpoint after every step, a structured run log and a changelog entry for every finished task. It is driven from the terminal and from editors over ACP, drives outside agents (Hermes, Claude Code, Codex) as an ACP client under the same gates, and serves its project to them over MCP. Phase 1 is done when rizzd builds a small Python CLI from a written spec and test suite with every gate enforced and a stable checkpoint after each task.
+@@ -14,7 +14,7 @@ rizzd is the RizzCode agent daemon, Phase 1 of RizzCode: a Rust daemon with no U
+ - No code is written before a requirement and a failing test exist for it; the spec and the tests change only together, through the change flow, with a human approving both.
+ - The tests under `crates/*/tests/**`, this spec and `rizzcode/tests.map.json` are locked by hash; agents never edit them to get green.
+ - Phase 1 has no UI: rizzd is driven from the terminal, over ACP and over MCP.
+-- License: Apache-2.0; every dependency must be compatible.
++- License: AGPL-3.0-only; every dependency must be compatible with it, and code taken from other projects keeps its own license files and copyright notices.
+ - The end-to-end tests need `git` and Python 3 with pytest (`RIZZD_TEST_PYTHON`).
+ 
+ ## Requirements
 @@ -733,15 +733,25 @@ Done when: an `initialize` sent to `rizzd acp` is answered with agentInfo.name "
  When the daemon runs the ready tasks of the toy wordcount project (spec r1 with R-001 and R-002, locked tests, tasks T-001 then T-002), the system shall finish both tasks red then green, each on a stable checkpoint, with every gate enforced, without touching the tests or the user's branch, and record the work in the task list, the changelog and one run log per task.
  Done when: both tasks end `TaskDone` with stable checkpoints whose tests are `(1, 2)` and `(2, 2)`; the premature `write_file` (w0) got the `NoRedTest` text; `wc.py` is the finished code, the test file is unchanged and the lock verifies clean; HEAD is `main` with 1 commit; there are exactly two `rizzcode/checkpoints/*` branches, each stable checkpoint is on one and holds that task's `wc.py`; all tasks are done; the Unreleased section has a line for R-001 and for R-002, each starting "- 2026-12-05 " and naming its checkpoint's first 7 characters; there are two `.jsonl` logs.
@@ -63,234 +72,6 @@ index 57ff94c..b26e5ca 100644
 Tests:
 
 ```diff
-diff --git a/crates/rizzd-core/tests/progress.rs b/crates/rizzd-core/tests/progress.rs
-new file mode 100644
-index 0000000..e6783d1
---- /dev/null
-+++ b/crates/rizzd-core/tests/progress.rs
-@@ -0,0 +1,123 @@
-+//! Progress report: R-210.
-+
-+use rizzd_core::ids::{ReqId, TaskId, TestName};
-+use rizzd_core::progress::{RequirementState, progress_report};
-+use rizzd_core::project::{Task, TaskList, TaskStatus};
-+use rizzd_core::results::{TestOutcome, TestResults};
-+use rizzd_core::spec::{MasterSpec, Requirement};
-+use rizzd_core::testmap::{TestMap, requirement_coverage};
-+
-+fn req(n: u32, title: &str) -> Requirement {
-+    Requirement { id: ReqId::new(n), title: title.into(), text: "When x, the system shall y.".into(), done_when: Some("y happens".into()) }
-+}
-+
-+/// Spec order R-002, R-001, R-003: the report must follow it, not the IDs.
-+fn spec() -> MasterSpec {
-+    MasterSpec {
-+        title: "Toy".into(),
-+        revision: 4,
-+        goal: Some("Do a thing.".into()),
-+        constraints: vec!["Stdlib only".into()],
-+        requirements: vec![req(2, "Second"), req(1, "First"), req(3, "Third")],
-+    }
-+}
-+
-+fn map() -> TestMap {
-+    TestMap::from_json(r#"{"specRevision": 4, "requirements": {"R-001": ["test_r001_a", "test_r001_b"], "R-002": ["test_r002_a"]}}"#)
-+        .expect("valid map")
-+}
-+
-+fn t(name: &str) -> TestName {
-+    TestName::new(name)
-+}
-+
-+fn results(outcomes: &[(&str, TestOutcome)]) -> TestResults {
-+    let mut r = TestResults::new();
-+    for (name, outcome) in outcomes {
-+        r.record(t(name), outcome.clone()).unwrap();
-+    }
-+    r
-+}
-+
-+fn task(id: &str, reqs: &[u32], deps: &[&str], status: TaskStatus) -> Task {
-+    Task {
-+        id: TaskId::new(id),
-+        title: format!("Task {id}"),
-+        requirements: reqs.iter().copied().map(ReqId::new).collect(),
-+        depends_on: deps.iter().copied().map(TaskId::new).collect(),
-+        status,
-+    }
-+}
-+
-+fn tasks(t1: TaskStatus, t2: TaskStatus) -> TaskList {
-+    TaskList { tasks: vec![task("T-001", &[1], &[], t1), task("T-002", &[2], &["T-001"], t2)] }
-+}
-+
-+#[test]
-+fn test_r210_lists_each_requirement_in_spec_order_with_its_state() {
-+    let run = results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Skipped), ("test_r002_a", TestOutcome::Passed)]);
-+    let report = progress_report(&spec(), &map(), &run, &tasks(TaskStatus::Todo, TaskStatus::Todo));
-+
-+    let rows: Vec<(ReqId, &str, &RequirementState)> = report.requirements.iter().map(|r| (r.id, r.title.as_str(), &r.state)).collect();
-+    assert_eq!(
-+        rows,
-+        vec![
-+            (ReqId::new(2), "Second", &RequirementState::Done),
-+            (ReqId::new(1), "First", &RequirementState::Failing { tests: vec![t("test_r001_b")] }),
-+            (ReqId::new(3), "Third", &RequirementState::Untested),
-+        ]
-+    );
-+    assert_eq!(report.revision, 4);
-+    assert_eq!((report.done(), report.total()), (1, 3));
-+}
-+
-+#[test]
-+fn test_r210_done_requirements_match_requirement_coverage() {
-+    let spec = spec();
-+    let map = map();
-+    for run in [
-+        results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Skipped), ("test_r002_a", TestOutcome::Passed)]),
-+        results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Passed), ("test_r002_a", TestOutcome::Failed { message: None })]),
-+        results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Passed), ("test_r002_a", TestOutcome::Passed)]),
-+        TestResults::new(),
-+    ] {
-+        let report = progress_report(&spec, &map, &run, &TaskList::default());
-+        let done: Vec<ReqId> = report.requirements.iter().filter(|r| r.state == RequirementState::Done).map(|r| r.id).collect();
-+        assert_eq!(done, requirement_coverage(&spec, &map, &run).covered);
-+    }
-+}
-+
-+#[test]
-+fn test_r210_a_test_absent_from_the_run_is_failing() {
-+    let run = results(&[("test_r001_a", TestOutcome::Passed), ("test_r002_a", TestOutcome::Passed)]);
-+    let report = progress_report(&spec(), &map(), &run, &TaskList::default());
-+    let first = report.requirements.iter().find(|r| r.id == ReqId::new(1)).unwrap();
-+    assert_eq!(first.state, RequirementState::Failing { tests: vec![t("test_r001_b")] });
-+
-+    let run = results(&[
-+        ("test_r001_a", TestOutcome::Failed { message: Some("boom".into()) }),
-+        ("test_r001_b", TestOutcome::Passed),
-+        ("test_r002_a", TestOutcome::Passed),
-+    ]);
-+    let report = progress_report(&spec(), &map(), &run, &TaskList::default());
-+    let first = report.requirements.iter().find(|r| r.id == ReqId::new(1)).unwrap();
-+    assert_eq!(first.state, RequirementState::Failing { tests: vec![t("test_r001_a")] });
-+
-+    let run = results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Passed), ("test_r002_a", TestOutcome::Passed)]);
-+    let report = progress_report(&spec(), &map(), &run, &TaskList::default());
-+    assert_eq!((report.done(), report.total()), (2, 3));
-+}
-+
-+#[test]
-+fn test_r210_names_the_next_ready_task() {
-+    let run = TestResults::new();
-+    let report = progress_report(&spec(), &map(), &run, &tasks(TaskStatus::Todo, TaskStatus::Todo));
-+    assert_eq!(report.next_task.as_ref().map(|t| t.id.as_str()), Some("T-001"));
-+
-+    let report = progress_report(&spec(), &map(), &run, &tasks(TaskStatus::Done, TaskStatus::Todo));
-+    let next = report.next_task.expect("T-002 is ready");
-+    assert_eq!((next.id.as_str(), next.title.as_str()), ("T-002", "Task T-002"));
-+
-+    let report = progress_report(&spec(), &map(), &run, &tasks(TaskStatus::Done, TaskStatus::Done));
-+    assert_eq!(report.next_task, None);
-+}
-diff --git a/crates/rizzd/tests/status.rs b/crates/rizzd/tests/status.rs
-new file mode 100644
-index 0000000..706b77e
---- /dev/null
-+++ b/crates/rizzd/tests/status.rs
-@@ -0,0 +1,93 @@
-+//! The status command: R-211.
-+
-+mod support;
-+
-+use assert_cmd::Command;
-+use predicates::prelude::*;
-+use support::*;
-+
-+fn rizzd(root: &std::path::Path) -> Command {
-+    let mut cmd = Command::cargo_bin("rizzd").unwrap();
-+    cmd.arg("--project").arg(root);
-+    cmd
-+}
-+
-+/// Run `rizzd status`, check that it changed nothing git can see, and return
-+/// its exit code and stdout.
-+fn status(root: &std::path::Path) -> (i32, String) {
-+    let before = git(root, &["status", "--porcelain"]);
-+    let out = rizzd(root).arg("status").output().unwrap();
-+    assert_eq!(git(root, &["status", "--porcelain"]), before, "rizzd status changed the project");
-+    (out.status.code().expect("exited"), String::from_utf8(out.stdout).expect("utf-8 stdout"))
-+}
-+
-+fn set_tasks_done(root: &std::path::Path, done: &[&str]) {
-+    let mut tasks: serde_json::Value = serde_json::from_str(&read(root, "rizzcode/tasks.json")).unwrap();
-+    for t in tasks["tasks"].as_array_mut().unwrap() {
-+        if done.contains(&t["id"].as_str().unwrap()) {
-+            t["status"] = "done".into();
-+        }
-+    }
-+    write(root, "rizzcode/tasks.json", &tasks.to_string());
-+}
-+
-+#[test]
-+fn test_r211_status_reports_each_requirement_and_the_next_task() {
-+    let project = wc_project(false);
-+    let root = project.path();
-+
-+    let (code, out) = status(root);
-+    assert_eq!(code, 1, "{out}");
-+    let lines: Vec<&str> = out.lines().collect();
-+    assert_eq!(
-+        lines,
-+        vec![
-+            "✗ R-001 Count words (failing: test_r001_counts_words)",
-+            "✗ R-002 Count lines (failing: test_r002_counts_lines)",
-+            "spec r1: 0/2 requirements done",
-+            "next: T-001 Count words",
-+        ]
-+    );
-+
-+    write(root, "wc.py", WC_WORDS);
-+    set_tasks_done(root, &["T-001"]);
-+    let (code, out) = status(root);
-+    assert_eq!(code, 1, "{out}");
-+    let lines: Vec<&str> = out.lines().collect();
-+    assert_eq!(
-+        lines,
-+        vec![
-+            "✓ R-001 Count words",
-+            "✗ R-002 Count lines (failing: test_r002_counts_lines)",
-+            "spec r1: 1/2 requirements done",
-+            "next: T-002 Count lines",
-+        ]
-+    );
-+
-+    write(root, "wc.py", WC_DONE);
-+    set_tasks_done(root, &["T-001", "T-002"]);
-+    let (code, out) = status(root);
-+    assert_eq!(code, 0, "{out}");
-+    let lines: Vec<&str> = out.lines().collect();
-+    assert_eq!(lines, vec!["✓ R-001 Count words", "✓ R-002 Count lines", "spec r1: 2/2 requirements done", "next: none"]);
-+}
-+
-+#[test]
-+fn test_r211_status_marks_untested_requirements() {
-+    let project = wc_project(true);
-+    let (code, out) = status(project.path());
-+    assert_eq!(code, 1, "{out}");
-+    assert!(out.lines().any(|l| l == "? R-003 Count bytes (no test)"), "{out}");
-+    assert!(out.lines().any(|l| l == "spec r1: 0/3 requirements done"), "{out}");
-+}
-+
-+#[test]
-+fn test_r211_status_exits_2_when_it_cannot_report() {
-+    let empty = tempfile::tempdir().unwrap();
-+    rizzd(empty.path()).arg("status").assert().code(2).stderr(predicate::str::is_empty().not());
-+
-+    let project = wc_project(false);
-+    let root = project.path();
-+    write(root, ".rizzcode/project.json", r#"{"test_command": ["rizzd-test-no-such-program"]}"#);
-+    rizzd(root).arg("status").assert().code(2).stderr(predicate::str::contains("rizzd-test-no-such-program"));
-+}
 diff --git a/rizzcode/tests.map.json b/rizzcode/tests.map.json
 index 838f31a..8994f6f 100644
 --- a/rizzcode/tests.map.json

@@ -59,4 +59,4 @@ the spec through the change flow, approved by a human, then
 
 ## License
 
-[Apache-2.0](LICENSE).
+[AGPL-3.0-only](LICENSE). Anyone may use, change and share RizzCode; anyone who ships a changed version, or runs one for others over a network, must publish its source under the same license. Code taken from MIT and Apache-2.0 projects keeps its own license files and notices. Contributors sign off their commits (`git commit -s`) under the [Developer Certificate of Origin](https://developercertificate.org/).

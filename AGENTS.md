@@ -55,7 +55,7 @@ Rules:
   plainly which tests still fail.
 - Don't commit secrets. `.rizzcode/router.json` must never hold API keys
   (R-153 enforces this); keys come from environment variables.
-- License: Apache-2.0. New dependencies must be compatible.
+- License: AGPL-3.0-only. New dependencies must be compatible with it; code taken from another project keeps its license files and copyright notices. Human contributors sign off their commits (`git commit -s`, the Developer Certificate of Origin); a sign-off is a person's own statement, so agents never add one for them.
 
 ## Layout
 
