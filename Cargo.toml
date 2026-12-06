@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rizzd-core",
+    "crates/rizzd-models",
+    "crates/rizzd-git",
+    "crates/rizzd-acp",
+    "crates/rizzd-mcp",
+    "crates/rizzd",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/ethanrxla/rizzcode"
+authors = ["RizzCode contributors"]
+
+[workspace.dependencies]
+rizzd-core = { path = "crates/rizzd-core" }
+rizzd-models = { path = "crates/rizzd-models" }
+rizzd-git = { path = "crates/rizzd-git" }
+rizzd-acp = { path = "crates/rizzd-acp" }
+rizzd-mcp = { path = "crates/rizzd-mcp" }
+
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "io-util", "io-std", "sync", "process", "fs", "time"] }
+tokio-util = { version = "0.7", features = ["rt", "compat"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+clap = { version = "4.6", features = ["derive"] }
+agent-client-protocol = "5.6"
+rmcp = { version = "3.12", features = ["server", "client", "macros", "transport-io", "transport-child-process"] }
+
+# Test-only
+tempfile = "3"
+wiremock = "0.6"
+assert_cmd = "2"
+predicates = "3"

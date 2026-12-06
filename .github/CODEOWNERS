@@ -1,0 +1,8 @@
+# Locked paths: a human must approve every change.
+# Enable "Require review from Code Owners" in the branch protection for main.
+/crates/*/tests/     @ethanrxla
+/rizzcode/           @ethanrxla
+/xtask/              @ethanrxla
+/.github/            @ethanrxla
+/AGENTS.md           @ethanrxla
+/CLAUDE.md           @ethanrxla

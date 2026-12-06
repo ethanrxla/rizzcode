@@ -1,2 +1,62 @@
 # rizzcode
 no meat proxy IDE and agent control plane
+
+An open-source agentic IDE that works spec-first and test-first. You and the
+agent agree on a master spec, the tests are written from it and locked, and
+code is only written to turn those tests green, one task at a time, with a
+git checkpoint after every step.
+
+This repository holds **Phase 1: rizzd**, the agent daemon, in Rust.
+
+- It drives models through a router (local llama-server or Ollama by default,
+  cloud only on opt-in) and runs the red-green loop behind gates: no source
+  edit before a failing test, no edit to a locked test, mode rules for
+  Plan / Code / Review.
+- It speaks the [Agent Client Protocol](https://agentclientprotocol.com) both
+  ways: editors can drive rizzd as an ACP agent, and rizzd can drive Hermes,
+  Claude Code or Codex as ACP agents, with their file writes passing through
+  the same gates.
+- It serves its project (spec, tasks, tests, checkpoints, questions) over
+  [MCP](https://modelcontextprotocol.io), and uses outside MCP servers as
+  tools.
+
+## Status
+
+The spec and the unit test suite come first. Right now the workspace compiles,
+every behavior is a `todo!()`, and every test fails. Implementation follows
+the spec in requirement order.
+
+| | |
+| --- | --- |
+| Master spec | [`rizzcode/spec/master-spec.md`](rizzcode/spec/master-spec.md) |
+| Requirement -> tests | [`rizzcode/tests.map.json`](rizzcode/tests.map.json) |
+| Test lock | [`rizzcode/tests.lock.json`](rizzcode/tests.lock.json) |
+| Agent policy | [`AGENTS.md`](AGENTS.md) |
+
+## Building and testing
+
+Rust 1.88 or newer.
+
+```sh
+cargo build --workspace
+cargo test --workspace --no-fail-fast
+cargo xtask verify --cargo-list   # the spec, map and locked tests agree
+```
+
+The daemon tests need `git` and Python 3 with `pytest`
+(`RIZZD_TEST_PYTHON` picks the interpreter).
+
+## The test lock
+
+The tests are as important as the spec, so agents may not edit them to get
+green. `cargo xtask verify` checks that every locked file still matches its
+hash in `rizzcode/tests.lock.json`, that the spec, map and lock agree on the
+spec revision, that every requirement has tests and every mapped test exists,
+and that nothing is ignored. CI runs it on every push, and `CODEOWNERS`
+requires a human review for the locked paths. Changing a test means changing
+the spec through the change flow, approved by a human, then
+`cargo xtask lock`.
+
+## License
+
+[Apache-2.0](LICENSE).
