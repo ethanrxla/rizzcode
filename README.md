@@ -22,9 +22,18 @@ This repository holds **Phase 1: rizzd**, the agent daemon, in Rust.
 
 ## Status
 
-The spec and the unit test suite come first. Right now the workspace compiles,
-every behavior is a `todo!()`, and every test fails. Implementation follows
-the spec in requirement order.
+The spec and the unit test suite came first; the code was then written to
+turn them green. Spec r3 has 174 requirements and every one of them is done.
+rizzd can say so itself, from the spec, the test map and one test run:
+
+```sh
+cargo run -p rizzd -- --project . status
+```
+
+prints a line per requirement (`✓` done, `✗` failing with the tests that
+failed, `?` no test yet), `spec r3: 174/174 requirements done`, and the next
+ready task in [`rizzcode/tasks.json`](rizzcode/tasks.json). It runs the tests
+through `cargo xtask junit`, as `.rizzcode/project.json` says.
 
 | | |
 | --- | --- |
@@ -45,6 +54,24 @@ cargo xtask verify --cargo-list   # the spec, map and locked tests agree
 
 The daemon tests need `git` and Python 3 with `pytest`
 (`RIZZD_TEST_PYTHON` picks the interpreter).
+
+## Locking code
+
+You can lock files, folders and blocks of code so that no agent changes them,
+in any mode, whether it is rizzd's own loop or an outside agent over ACP:
+
+```sh
+rizzd lock vendor/ src/billing.rs   # .rizzcode/locks.json; globs work too
+rizzd unlock vendor/
+rizzd locks                         # every locked path and block
+```
+
+For a block, put a comment line `rizzcode:lock` above it and
+`rizzcode:unlock` below it, in the file's own comment syntax: in Python,
+`# rizzcode:lock tax rules agreed with finance` (a note may follow the
+marker) and `# rizzcode:unlock`. Only whole comment lines count, so a marker
+mentioned in a string or in prose, like here, locks nothing. An edit that changes, drops or reorders a locked block is refused, with the
+block's lines in the refusal; moving the whole block is fine.
 
 ## The test lock
 
