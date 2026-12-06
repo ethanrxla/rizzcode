@@ -77,7 +77,11 @@ fn test_r210_done_requirements_match_requirement_coverage() {
     let map = map();
     for run in [
         results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Skipped), ("test_r002_a", TestOutcome::Passed)]),
-        results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Passed), ("test_r002_a", TestOutcome::Failed { message: None })]),
+        results(&[
+            ("test_r001_a", TestOutcome::Passed),
+            ("test_r001_b", TestOutcome::Passed),
+            ("test_r002_a", TestOutcome::Failed { message: None }),
+        ]),
         results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Passed), ("test_r002_a", TestOutcome::Passed)]),
         TestResults::new(),
     ] {
