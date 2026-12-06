@@ -10,9 +10,10 @@
 //! any live state --Cancel / step limit / test keeps failing--> Stopped
 //! ```
 
-use crate::gates::{GateDecision, Refusal};
+use crate::gates::{GateDecision, GreenGate, Refusal, StepVerdict};
 use crate::ids::TestName;
-use crate::results::TestResults;
+use crate::results::{TestOutcome, TestResults};
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +57,21 @@ pub enum RunState {
 impl RunState {
     /// `Refused`, `TaskDone` and `Stopped` are terminal.
     pub fn is_terminal(&self) -> bool {
-        todo!("R-070")
+        matches!(self, RunState::Refused { .. } | RunState::TaskDone | RunState::Stopped { .. })
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            RunState::Idle => "idle",
+            RunState::Gating => "gating",
+            RunState::Refused { .. } => "refused",
+            RunState::Red => "red",
+            RunState::Green => "green",
+            RunState::Checkpointing => "checkpointing",
+            RunState::AwaitingUser { .. } => "awaiting_user",
+            RunState::TaskDone => "task_done",
+            RunState::Stopped { .. } => "stopped",
+        }
     }
 }
 
@@ -93,11 +108,13 @@ pub struct RunMachine {
     config: RunConfig,
     state: RunState,
     steps: u32,
+    /// Consecutive failed runs per task test since red was observed.
+    failures: BTreeMap<TestName, u32>,
 }
 
 impl RunMachine {
     pub fn new(config: RunConfig) -> Self {
-        Self { config, state: RunState::Idle, steps: 0 }
+        Self { config, state: RunState::Idle, steps: 0, failures: BTreeMap::new() }
     }
 
     pub fn state(&self) -> &RunState {
@@ -110,7 +127,96 @@ impl RunMachine {
 
     /// Apply one event. On error the state is unchanged.
     pub fn handle(&mut self, event: RunEventIn) -> Result<&RunState, TransitionError> {
-        let _ = (event, &self.config);
-        todo!("R-070..R-078")
+        let bad = |state: &RunState, event: &RunEventIn| TransitionError { state: state.name().to_owned(), event: event_name(event).to_owned() };
+        if self.state.is_terminal() {
+            return Err(bad(&self.state, &event));
+        }
+        let next = match (&self.state, &event) {
+            (_, RunEventIn::Cancel) => RunState::Stopped { reason: StopReason::Cancelled },
+            (RunState::Idle, RunEventIn::Start) => RunState::Gating,
+            (RunState::Gating, RunEventIn::Gate(GateDecision::Allow)) => RunState::Red,
+            (RunState::Gating, RunEventIn::Gate(GateDecision::Refuse { refusal })) => RunState::Refused { refusal: refusal.clone() },
+            (RunState::AwaitingUser { resume }, RunEventIn::QuestionAnswered) => (**resume).clone(),
+            (RunState::Red | RunState::Green | RunState::Checkpointing, RunEventIn::QuestionAsked) => {
+                RunState::AwaitingUser { resume: Box::new(self.state.clone()) }
+            }
+            (RunState::Red | RunState::Green | RunState::Checkpointing, RunEventIn::StepTaken) => {
+                if self.steps + 1 >= self.config.max_steps {
+                    RunState::Stopped { reason: StopReason::MaxSteps }
+                } else {
+                    self.state.clone()
+                }
+            }
+            (RunState::Checkpointing, RunEventIn::Checkpointed { stable: true }) => RunState::TaskDone,
+            (RunState::Checkpointing, RunEventIn::Checkpointed { stable: false }) => RunState::Green,
+            (RunState::Red | RunState::Green, RunEventIn::Checkpointed { stable: false }) => self.state.clone(),
+            (RunState::Red, RunEventIn::TestsRan { results, task_tests, earlier_tests }) => {
+                if task_tests.iter().any(|t| matches!(results.outcome(t), Some(TestOutcome::Failed { .. }))) {
+                    RunState::Green
+                } else if GreenGate::evaluate(task_tests, earlier_tests, results) == StepVerdict::Done {
+                    RunState::Checkpointing
+                } else {
+                    RunState::Red
+                }
+            }
+            (RunState::Green | RunState::Checkpointing, RunEventIn::TestsRan { results, task_tests, earlier_tests }) => {
+                if GreenGate::evaluate(task_tests, earlier_tests, results) == StepVerdict::Done {
+                    RunState::Checkpointing
+                } else {
+                    match self.count_failures(results, task_tests) {
+                        Some((test, attempts)) => RunState::Stopped { reason: StopReason::TestKeepsFailing { test, attempts } },
+                        None => RunState::Green,
+                    }
+                }
+            }
+            _ => return Err(bad(&self.state, &event)),
+        };
+        // Bookkeeping that only happens on a valid transition.
+        match &event {
+            RunEventIn::StepTaken => self.steps += 1,
+            RunEventIn::TestsRan { results, task_tests, .. } if matches!(self.state, RunState::Green | RunState::Checkpointing) => {
+                self.apply_failures(results, task_tests);
+            }
+            _ => {}
+        }
+        self.state = next;
+        Ok(&self.state)
+    }
+
+    /// The counts after this run, without changing them.
+    fn next_failures(&self, results: &TestResults, task_tests: &[TestName]) -> BTreeMap<TestName, u32> {
+        let mut counts = self.failures.clone();
+        for t in task_tests {
+            match results.outcome(t) {
+                Some(TestOutcome::Passed) => {
+                    counts.remove(t);
+                }
+                Some(TestOutcome::Failed { .. }) => *counts.entry(t.clone()).or_default() += 1,
+                _ => {}
+            }
+        }
+        counts
+    }
+
+    fn count_failures(&self, results: &TestResults, task_tests: &[TestName]) -> Option<(TestName, u32)> {
+        let max = self.config.max_consecutive_failures;
+        self.next_failures(results, task_tests).into_iter().find(|(_, n)| max > 0 && *n >= max)
+    }
+
+    fn apply_failures(&mut self, results: &TestResults, task_tests: &[TestName]) {
+        self.failures = self.next_failures(results, task_tests);
+    }
+}
+
+fn event_name(e: &RunEventIn) -> &'static str {
+    match e {
+        RunEventIn::Start => "start",
+        RunEventIn::Gate(_) => "gate",
+        RunEventIn::TestsRan { .. } => "tests_ran",
+        RunEventIn::StepTaken => "step_taken",
+        RunEventIn::Checkpointed { .. } => "checkpointed",
+        RunEventIn::QuestionAsked => "question_asked",
+        RunEventIn::QuestionAnswered => "question_answered",
+        RunEventIn::Cancel => "cancel",
     }
 }

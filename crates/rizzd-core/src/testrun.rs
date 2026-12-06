@@ -39,7 +39,34 @@ impl CommandTestRunner {
 #[async_trait]
 impl TestRunner for CommandTestRunner {
     async fn run(&self, root: &Path) -> Result<TestResults, TestRunError> {
-        let _ = root;
-        todo!("R-110..R-111")
+        let junit = fresh_report_path();
+        let junit_text = junit.to_string_lossy().into_owned();
+        let args: Vec<String> = self.args.iter().map(|a| a.replace("{junit}", &junit_text)).collect();
+        let output = tokio::process::Command::new(&self.program)
+            .args(&args)
+            .current_dir(root)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|e| TestRunError::Spawn(format!("{}: {e}", self.program)))?;
+        let report = tokio::fs::read_to_string(&junit).await;
+        let _ = tokio::fs::remove_file(&junit).await;
+        match report {
+            Ok(xml) if !xml.trim().is_empty() => Ok(TestResults::from_junit_xml(&xml)?),
+            _ => Err(TestRunError::NoReport {
+                exit_code: output.status.code(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            }),
+        }
     }
+}
+
+/// A path in the temp directory that no other run uses.
+fn fresh_report_path() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("rizzd-junit-{}-{nanos}-{n}.xml", std::process::id()))
 }
