@@ -846,6 +846,19 @@ Done when: with a prompt checker replying `{"in_spec": false, "summary": "adds a
 When the model prompt checker checks a prompt, it shall send the Plan route the spec text and the prompt with no tools offered and read `{"in_spec": <bool>, "summary": <text>}`, where a missing `in_spec` means true; if the reply is not a JSON object, then it shall report a deviation whose summary says the check was inconclusive.
 Done when: `{"in_spec": false, "summary": "adds a --json flag"}` gives a deviation with that summary; `{"flags": []}` gives in spec; "Sure!" gives a deviation whose summary contains "inconclusive"; the request contains the prompt and the spec's title and offers no tools.
 
+### R-230 Skipping a question
+When the user skips a question card (`UserResponse::Skip`), the interactive broker shall return `Answer::Skipped` with the question's ID, deciding nothing, and emit `Question` and `Answered` events with the answer text "(skipped)".
+Done when: Skip on the original card returns `Skipped { question_id: "Q-1" }` after one card, and the events are `Question { id: "Q-1", text: "Which database?" }` and `Answered { id: "Q-1", answer: "(skipped)" }`.
+
+### R-231 Open points become clarifying questions
+When an agent asks the user through `ask_user` and the answer is `Skipped`, the daemon shall add a `clarification` question to the question store with the question's text and options and the agent's context; when the answer is `Given`, it shall ask the answer checker which points of the question the answer leaves open and add one `clarification` question per open point, its text that point and its context naming the original question and the answer; it shall never fill in an open point itself;
+the result shall carry the answer, if any, and the IDs of the new questions, and MCP `ask_user` shall then return `{"answer": ..., "pending": [<IDs>], "note": <text>}`, leaving out `answer` when it was skipped, where the note says the user has not answered those points yet and the agent must not decide them itself but go on with work that does not depend on them; a result with no new questions shall be returned as before (R-187).
+Done when: through the daemon, with a channel that skips, `ask_user` "Which database?" with options Postgres and SQLite stores pending Q-1 of kind `clarification` with that text and those options and returns no answer and pending ["Q-1"]; with the answer "Postgres" and a checker reporting the open point "Which version of Postgres?", it returns the answer "Postgres" and pending ["Q-2"], and Q-2's text is "Which version of Postgres?" and its context contains "Which database?" and "Postgres"; with a checker reporting nothing, nothing is stored and pending is empty; over MCP, a skipped question returns `pending` ["Q-1"] with no `answer` and a note containing "not answered" and "do not decide", and a partly answered one returns `answer` "Postgres" with `pending` ["Q-2"].
+
+### R-232 Model answer checker
+When the model answer checker checks an answer, it shall send the Plan route the question, its options and the answer with no tools offered and read `{"open": [<points>]}`, where an object without `open` means nothing is open; if the reply is not a JSON object, then it shall report the whole question as one open point, so that nothing is decided on the user's behalf.
+Done when: `{"open": ["Which version of Postgres?"]}` gives that point; `{"flags": []}` gives none; "Looks answered" gives one point equal to the question's text; the request contains the question and the answer and offers no tools.
+
 ### R-233 Drafting a spec change
 When the user answers a `deviation` question, or picks "Change the spec" on a `drift` or `spec_conflict` question, the daemon shall ask the change drafter for a proposal (reason, spec diff, test diff) from the question, its context and the answer, register it through the change flow as awaiting approval, keep it in `rizzcode/changes/<id>.json`, and keep the task blocked; rizzd shall never apply a proposal itself, and when the drafter fails it shall register nothing and say why in the answer's output.
 Done when: after the `deviation` question for "add a --json flag" is answered "Print the counts as one JSON object", `rizzcode/changes/chg-1.json` holds the drafter's reason, spec diff and test diff with status `awaiting_approval`, the drafter's request contained the prompt and the answer, the spec file is unchanged, and `rizzd status` prints a line starting "change chg-1: awaiting approval: "; proposals made through MCP `update_spec` are kept the same way.
@@ -893,7 +906,7 @@ either way it shall emit `LockReverted { path, diff, agent_text }`, where `diff`
 Done when: for a block on lines 3-5, an agent text that edits line 1 and line 4 reverts to the old block with the line-1 edit kept and not whole-file; an agent text that drops the unlock marker reverts to the old text, whole-file; over ACP, the `LockReverted` event for `app.py` in R-216's turn has a diff containing the line-3 change and no `agent_text`, and the one for `vendor/lib.py` has `agent_text` "broken\n".
 
 ### R-253 Lock commands need the user at a terminal
-When the user runs `rizzd lock`, `rizzd unlock` or `rizzd approve`, the system shall ask on the terminal for confirmation (`Lock vendor/? [y/N]`, `Unlock ...`, `Approve ...`) and change files only after `y` or `yes`, exiting 1 and changing nothing on any other answer; when stdin is not a terminal it shall print an error saying the command needs the user at a terminal and exit 2, changing nothing;
+When the user runs `rizzd lock`, `rizzd unlock` or `rizzd approve`, with paths or blocks (R-256), the system shall ask on the terminal for confirmation (`Lock vendor/? [y/N]`, `Lock app.py:3-5? [y/N]`, `Unlock ...`, `Approve ...`) and change files only after `y` or `yes`, exiting 1 and changing nothing on any other answer; when stdin is not a terminal it shall print an error saying the command needs the user at a terminal and exit 2, changing nothing;
 `rizzd approve <path>...` shall write `.rizzcode/approved.json` for the current spec revision with the given paths added, and `rizzd approve --clear` shall remove it.
 Done when: with stdin piped, `lock vendor/`, `unlock vendor/` and `approve app.py` each exit 2 with "terminal" in stderr and write nothing; at a terminal, `lock vendor/` answered "n" exits 1 and writes nothing; `approve app.py` answered "y" exits 0 and writes `{"specRevision": 1, "paths": ["app.py"]}`, and `approve --clear` answered "y" removes the file.
 
@@ -904,6 +917,37 @@ Done when: with isolation on, session/new's cwd is a directory outside the proje
 ### R-255 Unclosed lock markers
 When a `rizzcode:lock` marker has no `rizzcode:unlock` after it, the system shall report it: `unclosed_locks` shall return the line of each such marker, `rizzd locks` shall print `warning: <file>:<line>: rizzcode:lock has no rizzcode:unlock, so it locks the rest of the file`, and the agent loop shall emit a `Warning` naming the file and line at the start of a run.
 Done when: a text with a closed block on lines 1-3 and a lock marker on line 5 with no unlock gives [5]; with that text in `wc.py`, `rizzd locks` prints "block wc.py:1-3", "block wc.py:5-6" and "warning: wc.py:5: rizzcode:lock has no rizzcode:unlock, so it locks the rest of the file" and exits 0; a loop run on a project whose `wc.py` holds it emits a `Warning` containing "wc.py:5".
+
+### R-256 Locking a selected block
+When the user runs `rizzd lock <file>:<first>-<last>` and confirms it (R-253), the system shall insert a lock marker line before line first and an unlock marker line after line last of that file, each written in the file's comment syntax (table below) with the indentation of line first and the file's line endings, print `locked <file>:<first>-<last2>` where last2 = last + 2 is the new block's last line, and exit 0;
+when the user runs `rizzd unlock <file>:<first>-<last>` and confirms it, it shall remove the marker lines of every locked block that overlaps those lines, print `unlocked <file>:<a>-<b>` with each such block's old lines and exit 0, or print `not locked: <file>:<first>-<last>` and exit 1 when no block overlaps them;
+an argument of `lock` or `unlock` is a block when it ends in `:<digits>-<digits>`, and otherwise a path pattern (R-217), where a path that names an existing folder of the project and does not end in `/` is taken with a `/` added;
+the command shall print an error to stderr, exit 2 and change nothing when the file's type has no known comment syntax, when the file does not exist, when first is 0, first > last or last is past the file's last line, or when lock is asked for lines that overlap a locked block or hold a marker line;
+no MCP tool, ACP method or built-in agent tool shall add or remove lock markers: agents get no way to call this command (R-214).
+Done when: at a terminal answering "y", `lock app.py:3-5` on a 6-line `app.py` whose line 3 is indented four spaces exits 0 printing "locked app.py:3-7" and leaves an 8-line file with `    # rizzcode:lock` on line 3 and `    # rizzcode:unlock` on line 7 and the old lines 3-5 between them, and `locked_blocks` then gives (3, 7); the same in `main.rs` writes `// rizzcode:lock`, in `page.html` `<!-- rizzcode:lock -->` and in `style.css` `/* rizzcode:lock */`; a `\r\n` file gets `\r\n` marker lines; `unlock app.py:4-4` then exits 0 printing "unlocked app.py:3-7" and gives back the original text; `unlock app.py:1-2` exits 1 printing "not locked: app.py:1-2"; with a block on lines 3-6 of an 8-line `app.py`, `lock` of `data.bin:1-1`, `app.py:5-99`, `app.py:0-1`, `app.py:4-2`, `missing.py:1-1` and `app.py:2-4` each exit 2 and leave the files as they were; `lock vendor` with a `vendor` folder adds `vendor/` to the lock file; with stdin piped, `lock app.py:3-5` exits 2 and writes nothing; rizzd's MCP tools (R-181) and its built-in tools include none whose name contains "lock".
+
+| Comment syntax | File types |
+| --- | --- |
+| `# rizzcode:lock` | `.py`, `.sh`, `.bash`, `.rb`, `.pl`, `.r`, `.toml`, `.yaml`, `.yml`, `.ini`, `.cfg`, `.conf`, `.ps1`, and files named `Makefile`, `Dockerfile` or `.gitignore` |
+| `// rizzcode:lock` | `.rs`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.java`, `.kt`, `.kts`, `.scala`, `.swift`, `.go`, `.dart`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.php`, `.zig` |
+| `-- rizzcode:lock` | `.sql`, `.lua`, `.hs` |
+| `; rizzcode:lock` | `.lisp`, `.clj`, `.el`, `.asm` |
+| `% rizzcode:lock` | `.tex`, `.erl`, `.m` |
+| `/* rizzcode:lock */` | `.css`, `.scss`, `.less` |
+| `<!-- rizzcode:lock -->` | `.html`, `.htm`, `.xml`, `.svg`, `.md`, `.vue` |
+
+### R-257 Anchored comments in a run
+When a Code-mode run is given anchored comments, each an instruction `text` anchored to a root-relative `path` and the lines `first`..`last` of that file, with the action `queue` or `edit`, the agent loop shall add to its first message, in the order given, for each comment a line `Comment on <path>:<first>-<last>: <text>` followed by those lines of the file as they are when the run starts, inside a fenced block, and a comment whose action is `edit` shall also add the line `Edit only <path> lines <first>-<last>.`
+Done when: a run of T-001 given a queued comment "use split()" on `wc.py:1-2` and a queued comment "keep the signature" on `wc.py:4-5` sends a first message containing "Comment on wc.py:1-2: use split()", the text of lines 1-2 of `wc.py`, and then "Comment on wc.py:4-5: keep the signature"; with an `edit` comment on `wc.py:1-2` it also contains "Edit only wc.py lines 1-2.".
+
+### R-258 Scoped edits
+While a run has an `edit` comment, the agent loop shall, after the gate stack allows a write or a delete, refuse it with `Refusal::OutOfScope { path, lines }` naming the comment's path and lines when it is a delete, a write to any other path, or a write to the comment's file whose new text does not start with the old text's lines before `first` and end with the old text's lines after `last` (the lines in between may change, grow or shrink); reads, running the tests and asking the user stay allowed, and every gate applies as in any other run, so an edit comment can only narrow what the run may write.
+Done when: on a 6-line `wc.py` with an `edit` comment on lines 1-2 and red observed, a write that changes lines 1-2 and adds a line between them is allowed; writes that change line 5, create `notes.md` or delete `wc.py` are each refused with `OutOfScope { path: "wc.py", lines: (1, 2) }`, whose text names "wc.py" and "lines 1-2"; a write inside the scope before red is still refused with `NoRedTest`.
+
+### R-259 Comments over ACP
+When a `session/prompt` carries `_meta.rizzcode.comments`, a list of `{"path", "lines": [first, last], "text", "action"}` with `action` `queue` (the default) or `edit`, the ACP agent shall read each path relative to the session's `cwd` (an absolute path inside it is made relative) and pass the prompt text and the comments in order to the session host, which runs them as R-257 and R-258 describe;
+if a path lies outside the `cwd`, `lines` is not two whole numbers with 1 <= first <= last, the action is unknown or more than one comment is an `edit`, then it shall answer with JSON-RPC error -32602 and run nothing; a prompt without comments shall reach the host exactly as before.
+Done when: a prompt "count words" with a queued comment on `/work/wc/wc.py` lines [1, 2] and an edit comment on `app.py` lines [3, 5] reaches the host with the text "count words" and the comments (`wc.py`, 1, 2, queue) and (`app.py`, 3, 5, edit); comments on `/etc/passwd`, with lines [0, 1], with lines [5, 2], with action "delete" and with two edits each give error -32602 and the host gets no prompt; through the daemon, a prompt "run T-001" with a queued comment "use split()" on `wc.py` lines [1, 2] sends the model a first message containing "Comment on wc.py:1-2: use split()".
 
 ## Design notes
 Crates, each owning one part; every crate but `xtask` depends on `rizzd-core`, which depends on none of them:
@@ -945,9 +989,10 @@ the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`
 | R-210..R-211 | progress report and the status command (rizzd-core::progress, rizzd) |
 | R-212..R-217 | code locks (rizzd-core::locks, rizzd-core::gates, rizzd-acp::client, rizzd) |
 | R-218..R-220 | tests that pass before code, and the spec cross-check (rizzd-core::agent) |
-| R-221..R-229, R-233..R-235 | questions that block one task, the question store, deviations and drafted changes (rizzd-core::questions, rizzd-core::agent, rizzd) |
+| R-221..R-235 | questions that block one task, the question store, skipped and partial answers, deviations and drafted changes (rizzd-core::questions, rizzd-core::pending, rizzd-core::agent, rizzd, rizzd-mcp) |
 | R-240..R-245 | permission modes, the permission policy and outside tools in Plan and Review (rizzd-core::permissions, rizzd-core::mode, rizzd-acp::client, rizzd-mcp) |
-| R-250..R-255 | approved paths, enforced locks, worktrees and lock warnings (rizzd-core::locks, rizzd-acp::client, rizzd) |
+| R-250..R-256 | approved paths, enforced locks, worktrees, lock warnings and locking a selected block (rizzd-core::locks, rizzd-acp::client, rizzd) |
+| R-257..R-259 | anchored comments and scoped edits (rizzd-core::comments, rizzd-core::agent, rizzd-acp::agent, rizzd) |
 
 ### Question kinds
 | Kind | Raised when | Options (index: text) | Answer effect on the task |
@@ -957,6 +1002,7 @@ the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`
 | `drift` | the drift check flagged the green diff (R-095) | 0: Remove what the spec does not ask for; 1: Change the spec to include it | 0 todo, 1 stays blocked and a change is drafted |
 | `spec_conflict` | the spec cross-check found a contradiction (R-219) | 0: Keep the spec as it is and build the task; 1: Change the spec first | 0 todo, 1 stays blocked and a change is drafted |
 | `deviation` | an ACP prompt asks for something the spec does not cover (R-227) | none: the answer says how the requirement should read | a change is drafted (R-233) |
+| `clarification` | the user skipped an agent's question or left part of it open (R-231) | the question's options, or none | the task, if any, goes back to `todo` |
 
 ### Decisions (r4)
 These open questions of r3 were confirmed as written:
@@ -971,13 +1017,16 @@ These open questions of r3 were confirmed as written:
 - A lock marker with no unlock marker locks the rest of the file, and rizzd now warns about it (R-213, R-255). (r3 question 23)
 - Lock markers count only on comment lines; a marker inside a string or in prose locks nothing (R-213). (r3 question 26)
 
-These were changed in r4: the spec gate's cross-check (r3 question 1, R-219..R-220); tests that pass before any code (2, R-072, R-218); questions that block only their task (3, R-221..R-226); drift that blocks and deviations that go through the change flow (4, R-095, R-227, R-228, R-233, R-234); outside MCP tools allowed in Plan and Review only from an allowlist (6, R-190, R-194, R-195, R-244, R-245); new test files that need approval (10, R-050, R-055, R-057, R-174, R-176); invalid answers that show the card again (13, R-121, R-128, R-229); the step limit that asks to extend (14, R-079, R-221); enforced locks, by read-only files and a watch during the turn, then by worktrees (16 and 21, R-251..R-254); four permission modes (17, R-240..R-243); `ask_user`'s reason (18, R-187); regressed tasks in the progress report (20, R-210, R-211); only the user adds locks (22, R-214, R-253); partial reverts (24, R-216, R-252); and approved paths that lift a lock for one revision (25, R-250).
+These were changed in r4: the spec gate's cross-check (r3 question 1, R-219..R-220); tests that pass before any code (2, R-072, R-218); questions that block only their task (3, R-221..R-226); drift that blocks and deviations that go through the change flow (4, R-095, R-227, R-228, R-233, R-234); outside MCP tools allowed in Plan and Review only from an allowlist (6, R-190, R-194, R-195, R-244, R-245); new test files that need approval (10, R-050, R-055, R-057, R-174, R-176); invalid answers that show the card again (13, R-121, R-128, R-229); skipped and partly answered questions that become pending clarifying questions instead of being decided for the user (with 3 and 13, at Ethan's request, R-230..R-232); the step limit that asks to extend (14, R-079, R-221); enforced locks, by read-only files and a watch during the turn, then by worktrees (16 and 21, R-251..R-254); four permission modes (17, R-240..R-243); `ask_user`'s reason (18, R-187); regressed tasks in the progress report (20, R-210, R-211); only the user adds locks (22, R-214, R-253); partial reverts (24, R-216, R-252); and approved paths that lift a lock for one revision (25, R-250). Also new in r4, at Ethan's request: the back end for the editor's right-click entries: locking and unlocking a selected block of lines from the command line (R-256), and anchored comments that go with the next prompt or run as an edit limited to their lines (R-257..R-259).
 
 ## Future work (Phase 2)
 Notes for the IDE, with no requirements yet; they wait for the product spec:
 - Vector search (RAG) over the spec, so the spec cross-check (R-219) stays cheap on large specs.
 - Pending questions pinned at the bottom of the IDE, so they are in view after the user has been away.
-- Right-click a file in the editor to lock it, or to lock its tests.
+- The editor is built on VSCodium and keeps its standard right-click menus exactly as they are; RizzCode only adds entries to them, and no others unless Ethan asks (reference points: Cursor 3.28, where Ctrl+K adds the selection to the agent chat, and Antigravity's "Add to Chat" menus and inline comments):
+  - on code: "Comment" (an instruction anchored to the selection or line, then "Queue for next prompt" or "Edit with AI", the second shown as an inline diff to accept or reject), "Add to chat" (the selection, with a comment field in the same flow), "New conversation" (starts a new agent conversation with the selection and an optional comment attached), "Lock selection" (or "Unlock" inside a locked block) and "Lock file" (or "Unlock file");
+  - on a file or folder in the file tree, and on an editor tab: "Add to chat" and "Lock" (or "Unlock").
+  Comments reach rizzd as anchored comments (R-257..R-259), so every edit they produce goes through the gate stack; the lock entries call `rizzd lock` and `rizzd unlock` (R-217, R-256). Locked blocks are marked in the gutter.
 - Confirming `lock`, `unlock` and `approve` through the editor over ACP, in place of the terminal prompt.
 - An editor view of drafted spec changes, to approve the spec diff and the test diff separately.
 
@@ -999,3 +1048,15 @@ These are interpretation choices made while writing the r4 tests. Each needs a h
 34. The user approves the paths a change needs with `rizzd approve <path>...`, for the current spec revision only; tying approvals to a drafted change can come later (R-250, R-253).
 35. Confirmation at a terminal stops agents whose shell has no terminal; an agent that runs commands in a pseudo-terminal could still answer, which is why worktree isolation (R-254) follows (R-253).
 36. Worktree isolation is a switch on the ACP client; rizzd turns it on for every outside agent it starts once R-254 is implemented (R-254).
+37. `rizzd lock app.py:3-5` puts the markers outside the selected lines, so the selection stays as it was and the block grows to lines 3-7; the output names the new range (R-256).
+38. `rizzd unlock` with a block range removes every locked block that overlaps the range, so the user can select any line inside a block to unlock it (R-256).
+39. Comment syntax comes from the file's extension or name (the table under R-256); a file type outside the table is refused rather than guessed (R-256).
+40. Right-clicking a folder locks it as a folder: `rizzd lock vendor` adds `vendor/` when `vendor` is a folder (R-256).
+41. Queuing comments is the editor's job: it sends the queued comments with the next prompt, and rizzd keeps no queue of its own (R-259).
+42. Comments ride on `session/prompt` in `_meta.rizzcode.comments`, ACP's extension field, so an ACP client that knows nothing of them still works (R-259).
+43. "Edit with AI" is a normal run of the task the prompt names, or of the next ready task, with every gate (spec, red, green, test guard, lock guard, mode policy) plus the scope; with no ready task nothing runs, as for any prompt. So an edit to code whose tests already pass stops with `TestsPassedBeforeCode` (R-218) until a failing test exists (R-258).
+44. The inline diff to accept or reject is Phase 2: in Phase 1 an allowed scoped edit is written like any other edit and can be undone from its checkpoint (R-258).
+45. In Phase 1 an agent asks the user only through MCP `ask_user` (outside agents; rizzd's own loop has no ask tool), so clarifying questions name no task; the agent is told what is pending and keeps going on work that does not depend on it. When rizzd's own loop gets an ask tool, an open point will block its task as R-221 does (R-231).
+46. "Let AI decide" stays: it is the user's own choice on the card, not a decision made for them. Skipping is a new button on the card (R-230).
+47. An answer the checker cannot read counts as leaving the whole question open, the same "never pass silently" rule as the drift and spec cross-checks (R-232).
+48. "New conversation" in the editor needs no new back end: the editor opens a new ACP session and sends the selection as a queued comment with the first prompt (R-259).
