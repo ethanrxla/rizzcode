@@ -59,6 +59,7 @@ async fn test_r228_model_prompt_checker_spots_deviations() {
     let provider = ScriptedProvider::new(vec![
         Ok(say(r#"{"in_spec": false, "summary": "adds a --json flag"}"#)),
         Ok(say(r#"{"flags": []}"#)),
+        Ok(say(r#"{"in_spec": true, "open": ["Count blank lines as lines?"]}"#)),
         Ok(say("Sure!")),
     ]);
     let checker = ModelPromptChecker { router: Arc::new(FakeRouter(provider.clone())) };
@@ -70,7 +71,13 @@ async fn test_r228_model_prompt_checker_spots_deviations() {
     assert!(text.contains("add a --json flag") && text.contains("Wordcount master spec"), "{text}");
     assert!(provider.requests.lock().unwrap()[0].tools.is_empty());
 
-    assert!(checker.check(SPEC_TEXT, "keep going").await.in_spec, "a missing in_spec means in spec");
+    let v = checker.check(SPEC_TEXT, "keep going").await;
+    assert!(v.in_spec, "a missing in_spec means in spec");
+    assert!(v.open.is_empty(), "a missing open means nothing is open");
+
+    let v = checker.check(SPEC_TEXT, "count lines").await;
+    assert!(v.in_spec);
+    assert_eq!(v.open, vec!["Count blank lines as lines?".to_string()]);
 
     let v = checker.check(SPEC_TEXT, "do a thing").await;
     assert!(!v.in_spec, "an unreadable reply is treated as a deviation");

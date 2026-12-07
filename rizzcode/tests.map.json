@@ -649,6 +649,12 @@
     "R-235": [
       "test_r235_questions_over_mcp"
     ],
+    "R-236": [
+      "test_r236_open_points_are_asked_before_a_change_is_drafted"
+    ],
+    "R-237": [
+      "test_r237_open_points_are_asked_before_a_run"
+    ],
     "R-240": [
       "test_r240_permission_modes_parse_and_load"
     ],

@@ -922,13 +922,13 @@ index 8994f6f..ff32941 100644
  }
 ```
 
-## r3 -> r4: Apply Ethan's decisions on the 26 r3 open questions, plus his extra requirements: questions block only their task and stay pending in a question store, listed by `rizzd status` and over ACP and MCP (R-221..R-226, R-235); tests that pass before any code raise a question instead of finishing the task (R-218); the spec gate cross-checks a task's requirements against the rest of the spec (R-219, R-220); spec drift blocks the stable checkpoint, and prompts that deviate from the spec become drafted spec changes (R-095, R-227, R-228, R-233, R-234); invalid answers show the card again and fail after three in a row (R-121, R-128, R-229), and skipped or partly answered questions become pending clarifying questions instead of being decided for the user (R-230..R-232); the step limit is per project and asks to extend (R-079); new test files need approval (R-057); four permission modes control only how often the user is asked, with the gate stack in every mode (R-240..R-243); outside MCP tools count as command execution and run in Plan and Review only from an allowlist, asked on first use (R-190, R-194, R-195, R-244, R-245); `ask_user` returns the AI's reason (R-187); done tasks whose tests fail show as regressed (R-210, R-211); locks are enforced, by read-only files, a watch and partial reverts during an outside agent's turn and then by worktrees, and only the user adds locks, by commands that need a terminal (R-214, R-216, R-250..R-255); an approved change may lift a lock for one revision (R-250); and the back end for the editor's right-click entries: locking a selected block (R-256) and anchored comments that go with the next prompt or run as an edit limited to their lines (R-257..R-259). CONFIRM decisions move to the design notes; interpretation calls are open questions 27-48. Phase 2 items are listed as future work without requirements. The terminal tests use the new dev-dependency portable-pty (MIT) in crates/rizzd/Cargo.toml.
+## r3 -> r4: Apply Ethan's decisions on the 26 r3 open questions, plus his extra requirements: questions block only their task and stay pending in a question store, listed by `rizzd status` and over ACP and MCP (R-221..R-226, R-235); tests that pass before any code raise a question instead of finishing the task (R-218); the spec gate cross-checks a task's requirements against the rest of the spec (R-219, R-220); spec drift blocks the stable checkpoint, and prompts that deviate from the spec become drafted spec changes (R-095, R-227, R-228, R-233, R-234); invalid answers show the card again and fail after three in a row (R-121, R-128, R-229), and skipped or partly answered questions become pending clarifying questions instead of being decided for the user (R-230..R-232), and every open point is asked up front, in one batch, before a spec change is drafted or a task runs from a prompt (R-236, R-237); the step limit is per project and asks to extend (R-079); new test files need approval (R-057); four permission modes control only how often the user is asked, with the gate stack in every mode (R-240..R-243); outside MCP tools count as command execution and run in Plan and Review only from an allowlist, asked on first use (R-190, R-194, R-195, R-244, R-245); `ask_user` returns the AI's reason (R-187); done tasks whose tests fail show as regressed (R-210, R-211); locks are enforced, by read-only files, a watch and partial reverts during an outside agent's turn and then by worktrees, and only the user adds locks, by commands that need a terminal (R-214, R-216, R-250..R-255); an approved change may lift a lock for one revision (R-250); and the back end for the editor's right-click entries: locking a selected block (R-256) and anchored comments that go with the next prompt or run as an edit limited to their lines (R-257..R-259). CONFIRM decisions move to the design notes; interpretation calls are open questions 27-51. Phase 2 items are listed as future work without requirements. The terminal tests use the new dev-dependency portable-pty (MIT) in crates/rizzd/Cargo.toml.
 
 Spec:
 
 ```diff
 diff --git a/rizzcode/spec/master-spec.md b/rizzcode/spec/master-spec.md
-index 5568a14..2fb66a4 100644
+index 5568a14..287226e 100644
 --- a/rizzcode/spec/master-spec.md
 +++ b/rizzcode/spec/master-spec.md
 @@ -1,5 +1,5 @@
@@ -1242,7 +1242,7 @@ index 5568a14..2fb66a4 100644
  
  ### R-215 Locks in the gate stack and the agent loop
  When the gate stack checks a write or a delete, it shall apply the lock guard after the mode policy and before the test guard, reading the file's current text, if any, from disk as the text before the edit;
-@@ -767,26 +800,165 @@ Done when: in Review mode a write to a locked path is refused with `ModeForbids`
+@@ -767,26 +800,173 @@ Done when: in Review mode a write to a locked path is refused with `ModeForbids`
  
  ### R-216 Locks and outside agents
  When an outside agent writes through `fs/write_text_file`, the ACP client shall check the write with the lock guard like every other write,
@@ -1281,7 +1281,7 @@ index 5568a14..2fb66a4 100644
 +Done when: on the blocked toy project, `answer Q-1 --pick 0` exits 0 printing "answered Q-1: The feature already exists: mark the task done", T-001 reads `done` and Q-1 is no longer pending; `answer Q-1 --pick 0` again exits 1; `answer Q-9 yes` exits 1; `answer Q-2 --pick 5` on a two-option question exits 1 and leaves Q-2 pending; an empty directory exits 2.
 +
 +### R-225 What an answer does
-+When an answer to a question about a task is recorded, the system shall: for `tests_passed_before_code`, mark the task `done` on option 0 and keep it `blocked` on option 1; for `step_limit`, set it `todo` on option 0 and keep it `blocked` on option 1; for `drift`, set it `todo` on option 0 and on option 1 keep it `blocked` and draft a spec change (R-233); for `spec_conflict`, set it `todo` on option 0 and on option 1 keep it `blocked` and draft a spec change; for `deviation`, draft a spec change; and for a free-text answer to any kind but `deviation`, set the task `todo`;
++When an answer to a question about a task is recorded, the system shall: for `tests_passed_before_code`, mark the task `done` on option 0 and keep it `blocked` on option 1; for `step_limit`, set it `todo` on option 0 and keep it `blocked` on option 1; for `drift`, set it `todo` on option 0 and on option 1 keep it `blocked` and draft a spec change (R-233); for `spec_conflict`, set it `todo` on option 0 and on option 1 keep it `blocked` and draft a spec change; for `deviation`, draft a spec change; and for a free-text answer to any kind but `deviation`, set the task `todo`; a task that would go back to `todo` stays `blocked` while another question about it is pending (R-237);
 +the next run of a task shall show the model, in its first message, every answered question about the task with its answer.
 +Done when: the answer effects table gives MarkDone, StayBlocked, Unblock, StayBlocked, Unblock, DraftChange, Unblock, DraftChange, DraftChange for (tests_passed_before_code, 0), (tests_passed_before_code, 1), (step_limit, 0), (step_limit, 1), (drift, 0), (drift, 1), (spec_conflict, 0), (spec_conflict, 1) and (deviation, free text), and Unblock for free text on step_limit; a loop run of T-001 in a project whose store holds an answered Q-3 about T-001 sends a first message containing "Q-3", its text and its answer.
 +
@@ -1294,8 +1294,8 @@ index 5568a14..2fb66a4 100644
 +Done when: with a prompt checker replying `{"in_spec": false, "summary": "adds a --json flag"}`, the prompt "add a --json flag" runs no task (the coding model is never called), the turn ends `NeedsUser`, a message contains "deviat" and "adds a --json flag", and the store holds a pending `deviation` question with context "add a --json flag"; with `{"in_spec": true}` the prompt "keep going" runs T-001.
 +
 +### R-228 Model prompt checker
-+When the model prompt checker checks a prompt, it shall send the Plan route the spec text and the prompt with no tools offered and read `{"in_spec": <bool>, "summary": <text>}`, where a missing `in_spec` means true; if the reply is not a JSON object, then it shall report a deviation whose summary says the check was inconclusive.
-+Done when: `{"in_spec": false, "summary": "adds a --json flag"}` gives a deviation with that summary; `{"flags": []}` gives in spec; "Sure!" gives a deviation whose summary contains "inconclusive"; the request contains the prompt and the spec's title and offers no tools.
++When the model prompt checker checks a prompt, it shall send the Plan route the spec text and the prompt with no tools offered and read `{"in_spec": <bool>, "summary": <text>, "open": [<points>]}`, where a missing `in_spec` means true and a missing `open` means the prompt leaves nothing open (R-237); if the reply is not a JSON object, then it shall report a deviation whose summary says the check was inconclusive.
++Done when: `{"in_spec": false, "summary": "adds a --json flag"}` gives a deviation with that summary; `{"flags": []}` gives in spec with nothing open; `{"in_spec": true, "open": ["Count blank lines as lines?"]}` gives in spec with that open point; "Sure!" gives a deviation whose summary contains "inconclusive"; the request contains the prompt and the spec's title and offers no tools.
 +
 +### R-230 Skipping a question
 +When the user skips a question card (`UserResponse::Skip`), the interactive broker shall return `Answer::Skipped` with the question's ID, deciding nothing, and emit `Question` and `Answered` events with the answer text "(skipped)".
@@ -1304,7 +1304,7 @@ index 5568a14..2fb66a4 100644
 +### R-231 Open points become clarifying questions
 +When an agent asks the user through `ask_user` and the answer is `Skipped`, the daemon shall add a `clarification` question to the question store with the question's text and options and the agent's context; when the answer is `Given`, it shall ask the answer checker which points of the question the answer leaves open and add one `clarification` question per open point, its text that point and its context naming the original question and the answer; it shall never fill in an open point itself;
 +the result shall carry the answer, if any, and the IDs of the new questions, and MCP `ask_user` shall then return `{"answer": ..., "pending": [<IDs>], "note": <text>}`, leaving out `answer` when it was skipped, where the note says the user has not answered those points yet and the agent must not decide them itself but go on with work that does not depend on them; a result with no new questions shall be returned as before (R-187).
-+Done when: through the daemon, with a channel that skips, `ask_user` "Which database?" with options Postgres and SQLite stores pending Q-1 of kind `clarification` with that text and those options and returns no answer and pending ["Q-1"]; with the answer "Postgres" and a checker reporting the open point "Which version of Postgres?", it returns the answer "Postgres" and pending ["Q-2"], and Q-2's text is "Which version of Postgres?" and its context contains "Which database?" and "Postgres"; with a checker reporting nothing, nothing is stored and pending is empty; over MCP, a skipped question returns `pending` ["Q-1"] with no `answer` and a note containing "not answered" and "do not decide", and a partly answered one returns `answer` "Postgres" with `pending` ["Q-2"].
++Done when: through the daemon, with a channel that skips, `ask_user` "Which database?" with options Postgres and SQLite stores pending Q-1 of kind `clarification` with that text and those options and returns no answer and pending ["Q-1"]; in a new project, with the answer "Postgres" and a checker reporting the open point "Which version of Postgres?", it returns the answer "Postgres" and pending ["Q-1"], and Q-1's text is "Which version of Postgres?" and its context contains "Which database?" and "Postgres"; with a checker reporting nothing, nothing is stored and pending is empty; over MCP, a skipped question returns `pending` ["Q-1"] with no `answer` and a note containing "not answered" and "do not decide", and a partly answered one returns `answer` "Postgres" with `pending` ["Q-2"].
 +
 +### R-232 Model answer checker
 +When the model answer checker checks an answer, it shall send the Plan route the question, its options and the answer with no tools offered and read `{"open": [<points>]}`, where an object without `open` means nothing is open; if the reply is not a JSON object, then it shall report the whole question as one open point, so that nothing is decided on the user's behalf.
@@ -1317,6 +1317,14 @@ index 5568a14..2fb66a4 100644
 +### R-234 Model change drafter
 +When the model change drafter drafts a change, it shall send the Plan route the spec text, the question, its context and the answer with no tools offered and read `{"reason", "spec_diff", "test_diff"}`; if the reply is not that JSON or a part is empty, then it shall fail with `ChangeError` naming what is missing.
 +Done when: a JSON reply gives a proposal with those three parts; "I would add R-004" fails; a reply with an empty `test_diff` fails with `MissingTestDiff`; the request offers no tools and contains the answer.
++
++### R-236 Questions before a drafted change
++Before the daemon drafts a spec change from an answer (R-233), it shall ask the answer checker (R-232) which points the request and the answer leave open, and when there are any it shall add all of them at once as `clarification` questions whose context names the question being answered, draft nothing, and draft only when the last of them is answered, once, from the original answer together with every clarification and its answer; a change is never drafted first and revised for points that could have been asked up front.
++Done when: after the `deviation` question Q-1 for "add a --json flag" is answered "Print the counts as JSON" and the checker reports "Which keys?" and "Pretty-printed or one line?", Q-2 and Q-3 are pending clarifications whose context names Q-1, no file is in `rizzcode/changes/` and the drafter was not called; after Q-2 is answered "words and lines" there is still no draft; after Q-3 is answered "one line" the drafter is called exactly once, with an answer containing "Print the counts as JSON", "words and lines" and "one line", and `rizzcode/changes/chg-1.json` exists.
++
++### R-237 Questions before a run
++When an ACP prompt is in the spec (R-227) but the prompt checker reports open points, the daemon shall run no task and write no code, add all of the open points at once as `clarification` questions about the task the prompt would run, mark that task `blocked`, send one message listing every question with its ID, and end the turn as `NeedsUser`; the task shall go back to `todo` only when the last of those questions is answered, and its next run shall show the model every answered question (R-225).
++Done when: with a prompt checker replying in spec with the open points "Count blank lines as lines?" and "Count a trailing newline?", the prompt "count lines" runs no task (the coding model is never called), Q-1 and Q-2 are pending clarifications about T-001, T-001 is `blocked`, one message contains "Q-1", "Q-2" and both points, and the turn ends `NeedsUser`; after "Q-1: yes" T-001 is still `blocked`; after "Q-2: no" it is `todo`.
 +
 +### R-240 Permission modes
 +The system shall know four permission modes with IDs `manual`, `auto`, `full_access` and `dangerously_bypass`, read the project's from `permission_mode` in `.rizzcode/project.json` with `auto` as the default, and reject any other value when loading the project with `ProjectError::Invalid`.
@@ -1415,7 +1423,7 @@ index 5568a14..2fb66a4 100644
  The API docs promise these behaviors, which no test checks yet: the default path globs also include `**/vitest.config.*`, `**/*.test.js` and `**/*.spec.ts`; the lock snapshot also skips `.git/`; the red gate (and the gate stack's guard step) also apply to deletes; `SKIP_MARKERS` is `#[ignore`, `@pytest.mark.skip`, `@pytest.mark.xfail`, `pytest.skip(`, `@unittest.skip`, `@unittest.expectedFailure`, `it.skip(`, `describe.skip(`, `test.skip(`, `xit(`, `xdescribe(`, `.only(`, `t.Skip(`;
  the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`, `max_steps` 40, `max_consecutive_failures` 3; `InteractiveBroker::max_rounds` defaults to 8; `ModelClarifier` uses the Plan route and `ModelDriftChecker` the Review route; `spec_check` lists unknown IDs ascending; the ACP agent shows `Question` events as `agent_message_chunk`; the ACP client maps `move` to Write and `search`, `fetch` and `think` to Read, and a `failed` `tool_call_update` to `ToolResult { ok: false }` with the update's text joined as output; `ExternalAgent::spawn`, `Daemon::host()` and `rizzd run [--task T-001]` (exit 0 all done, 1 refused or stopped) exist but are untested; `RouterConfig::from_json` checks in the order invalid JSON, secrets, route keys, providers, cloud opt-in; the changelog summary is the task's title.
  
-@@ -799,9 +971,9 @@ the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`
+@@ -799,9 +979,9 @@ the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`
  | R-020..R-024 | path classes (rizzd-core::paths) |
  | R-030..R-033 | mode policy (rizzd-core::mode) |
  | R-040..R-050 | spec, red and green gates and the gate stack (rizzd-core::gates) |
@@ -1427,12 +1435,12 @@ index 5568a14..2fb66a4 100644
  | R-080..R-099 | agent loop (rizzd-core::agent) |
  | R-100..R-104 | tools (rizzd-core::tool) |
  | R-110..R-114 | test runner and project files (rizzd-core::testrun, rizzd-core::project) |
-@@ -816,6 +988,47 @@ the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`
+@@ -816,6 +996,47 @@ the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`
  | R-200..R-209 | the daemon and the command line (rizzd) |
  | R-210..R-211 | progress report and the status command (rizzd-core::progress, rizzd) |
  | R-212..R-217 | code locks (rizzd-core::locks, rizzd-core::gates, rizzd-acp::client, rizzd) |
 +| R-218..R-220 | tests that pass before code, and the spec cross-check (rizzd-core::agent) |
-+| R-221..R-235 | questions that block one task, the question store, skipped and partial answers, deviations and drafted changes (rizzd-core::questions, rizzd-core::pending, rizzd-core::agent, rizzd, rizzd-mcp) |
++| R-221..R-237 | questions that block one task, the question store, skipped and partial answers, questions asked up front, deviations and drafted changes (rizzd-core::questions, rizzd-core::pending, rizzd-core::agent, rizzd, rizzd-mcp) |
 +| R-240..R-245 | permission modes, the permission policy and outside tools in Plan and Review (rizzd-core::permissions, rizzd-core::mode, rizzd-acp::client, rizzd-mcp) |
 +| R-250..R-256 | approved paths, enforced locks, worktrees, lock warnings and locking a selected block (rizzd-core::locks, rizzd-acp::client, rizzd) |
 +| R-257..R-259 | anchored comments and scoped edits (rizzd-core::comments, rizzd-core::agent, rizzd-acp::agent, rizzd) |
@@ -1460,7 +1468,7 @@ index 5568a14..2fb66a4 100644
 +- A lock marker with no unlock marker locks the rest of the file, and rizzd now warns about it (R-213, R-255). (r3 question 23)
 +- Lock markers count only on comment lines; a marker inside a string or in prose locks nothing (R-213). (r3 question 26)
 +
-+These were changed in r4: the spec gate's cross-check (r3 question 1, R-219..R-220); tests that pass before any code (2, R-072, R-218); questions that block only their task (3, R-221..R-226); drift that blocks and deviations that go through the change flow (4, R-095, R-227, R-228, R-233, R-234); outside MCP tools allowed in Plan and Review only from an allowlist (6, R-190, R-194, R-195, R-244, R-245); new test files that need approval (10, R-050, R-055, R-057, R-174, R-176); invalid answers that show the card again (13, R-121, R-128, R-229); skipped and partly answered questions that become pending clarifying questions instead of being decided for the user (with 3 and 13, at Ethan's request, R-230..R-232); the step limit that asks to extend (14, R-079, R-221); enforced locks, by read-only files and a watch during the turn, then by worktrees (16 and 21, R-251..R-254); four permission modes (17, R-240..R-243); `ask_user`'s reason (18, R-187); regressed tasks in the progress report (20, R-210, R-211); only the user adds locks (22, R-214, R-253); partial reverts (24, R-216, R-252); and approved paths that lift a lock for one revision (25, R-250). Also new in r4, at Ethan's request: the back end for the editor's right-click entries: locking and unlocking a selected block of lines from the command line (R-256), and anchored comments that go with the next prompt or run as an edit limited to their lines (R-257..R-259).
++These were changed in r4: the spec gate's cross-check (r3 question 1, R-219..R-220); tests that pass before any code (2, R-072, R-218); questions that block only their task (3, R-221..R-226); drift that blocks and deviations that go through the change flow (4, R-095, R-227, R-228, R-233, R-234); outside MCP tools allowed in Plan and Review only from an allowlist (6, R-190, R-194, R-195, R-244, R-245); new test files that need approval (10, R-050, R-055, R-057, R-174, R-176); invalid answers that show the card again (13, R-121, R-128, R-229); skipped and partly answered questions that become pending clarifying questions instead of being decided for the user, and clarifying questions asked up front in one batch before a spec change is drafted or code is written (with 3 and 13, at Ethan's request, R-225, R-228, R-230..R-232, R-236, R-237); the step limit that asks to extend (14, R-079, R-221); enforced locks, by read-only files and a watch during the turn, then by worktrees (16 and 21, R-251..R-254); four permission modes (17, R-240..R-243); `ask_user`'s reason (18, R-187); regressed tasks in the progress report (20, R-210, R-211); only the user adds locks (22, R-214, R-253); partial reverts (24, R-216, R-252); and approved paths that lift a lock for one revision (25, R-250). Also new in r4, at Ethan's request: the back end for the editor's right-click entries: locking and unlocking a selected block of lines from the command line (R-256), and anchored comments that go with the next prompt or run as an edit limited to their lines (R-257..R-259).
 +
 +## Future work (Phase 2)
 +Notes for the IDE, with no requirements yet; they wait for the product spec:
@@ -1475,7 +1483,7 @@ index 5568a14..2fb66a4 100644
  
  ## Test lock
  These paths are locked by SHA-256 in `rizzcode/tests.lock.json`: every file under `crates/*/tests/**` (tests and their support files), this spec (`rizzcode/spec/master-spec.md`) and `rizzcode/tests.map.json`; `rizzcode/tests.lock.json` itself is owned by humans.
-@@ -824,30 +1037,26 @@ CI runs `cargo xtask verify --cargo-list` on every commit. It fails when a locke
+@@ -824,30 +1045,29 @@ CI runs `cargo xtask verify --cargo-list` on every commit. It fails when a locke
  A change to the spec or the tests goes through the change flow (R-060..R-064): a reason, a unified diff of this spec and a unified diff of the tests and map. A human approves the spec diff and the test diff separately, applies both, bumps `Revision:`, records the entry in the version log, and then runs `cargo xtask lock`. No agent ever runs `cargo xtask lock`.
  
  ## Open questions
@@ -1529,6 +1537,9 @@ index 5568a14..2fb66a4 100644
 +46. "Let AI decide" stays: it is the user's own choice on the card, not a decision made for them. Skipping is a new button on the card (R-230).
 +47. An answer the checker cannot read counts as leaving the whole question open, the same "never pass silently" rule as the drift and spec cross-checks (R-232).
 +48. "New conversation" in the editor needs no new back end: the editor opens a new ACP session and sends the selection as a queued comment with the first prompt (R-259).
++49. "Up front" is checked at the two points where rizzd starts something from the user's words: drafting a spec change (R-236) and running a task from an ACP prompt (R-237). A task run from the spec alone needs no batch, because its requirements already carry a `Done when:` line and the spec gate checks them (R-237).
++50. The batch is whatever the checker returns in one call; rizzd does not ask a second round unless an answer itself leaves something open, which R-231 then handles (R-236, R-237).
++51. Answering the last clarification puts a task back to `todo` but does not start it; the next prompt or `rizzd run` runs it, so the user sees the answers settle before any code is written (R-237).
 ```
 
 Tests:
@@ -2601,10 +2612,10 @@ index ff4568a..9f40d07 100644
 +}
 diff --git a/crates/rizzd-core/tests/checkers.rs b/crates/rizzd-core/tests/checkers.rs
 new file mode 100644
-index 0000000..228c847
+index 0000000..e112a11
 --- /dev/null
 +++ b/crates/rizzd-core/tests/checkers.rs
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,132 @@
 +//! The model-backed checkers r4 adds: R-220 (spec cross-checker), R-228 (prompt checker), R-232 (answer checker) and R-234 (change drafter).
 +
 +mod support;
@@ -2666,6 +2677,7 @@ index 0000000..228c847
 +    let provider = ScriptedProvider::new(vec![
 +        Ok(say(r#"{"in_spec": false, "summary": "adds a --json flag"}"#)),
 +        Ok(say(r#"{"flags": []}"#)),
++        Ok(say(r#"{"in_spec": true, "open": ["Count blank lines as lines?"]}"#)),
 +        Ok(say("Sure!")),
 +    ]);
 +    let checker = ModelPromptChecker { router: Arc::new(FakeRouter(provider.clone())) };
@@ -2677,7 +2689,13 @@ index 0000000..228c847
 +    assert!(text.contains("add a --json flag") && text.contains("Wordcount master spec"), "{text}");
 +    assert!(provider.requests.lock().unwrap()[0].tools.is_empty());
 +
-+    assert!(checker.check(SPEC_TEXT, "keep going").await.in_spec, "a missing in_spec means in spec");
++    let v = checker.check(SPEC_TEXT, "keep going").await;
++    assert!(v.in_spec, "a missing in_spec means in spec");
++    assert!(v.open.is_empty(), "a missing open means nothing is open");
++
++    let v = checker.check(SPEC_TEXT, "count lines").await;
++    assert!(v.in_spec);
++    assert_eq!(v.open, vec!["Count blank lines as lines?".to_string()]);
 +
 +    let v = checker.check(SPEC_TEXT, "do a thing").await;
 +    assert!(!v.in_spec, "an unreadable reply is treated as a deviation");
@@ -3893,12 +3911,13 @@ index 9c1e0dd..5f9d1bf 100644
 +}
 diff --git a/crates/rizzd/tests/questions.rs b/crates/rizzd/tests/questions.rs
 new file mode 100644
-index 0000000..9e127ad
+index 0000000..03965c2
 --- /dev/null
 +++ b/crates/rizzd/tests/questions.rs
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,451 @@
 +//! Questions that block only their task, at the daemon: R-221 (blocking), R-223 (status),
-+//! R-224 (the answer command), R-226 (over ACP), R-227 (deviating prompts), R-231 (clarifying questions) and R-233 (drafted changes).
++//! R-224 (the answer command), R-226 (over ACP), R-227 (deviating prompts), R-231 (clarifying questions), R-233 (drafted changes),
++//! R-236 (questions before a drafted change) and R-237 (questions before a run).
 +
 +mod support;
 +
@@ -4097,12 +4116,18 @@ index 0000000..9e127ad
 +    assert_eq!(status_of(root, "T-001"), TaskStatus::Done);
 +}
 +
-+struct FixedVerdict(bool, &'static str);
++struct FixedVerdict(bool, &'static str, Vec<&'static str>);
++
++impl FixedVerdict {
++    fn new(in_spec: bool, summary: &'static str) -> Self {
++        FixedVerdict(in_spec, summary, vec![])
++    }
++}
 +
 +#[async_trait]
 +impl PromptChecker for FixedVerdict {
 +    async fn check(&self, _spec_text: &str, _prompt: &str) -> PromptVerdict {
-+        PromptVerdict { in_spec: self.0, summary: self.1.into() }
++        PromptVerdict { in_spec: self.0, summary: self.1.into(), open: self.2.iter().map(|p| p.to_string()).collect() }
 +    }
 +}
 +
@@ -4112,7 +4137,7 @@ index 0000000..9e127ad
 +    let root = project.path();
 +    let model = WcModel::new(honest_script()[..4].to_vec());
 +    let mut daemon = Daemon::open(root, options(model.clone())).await.unwrap();
-+    daemon.set_prompt_checker(Arc::new(FixedVerdict(false, "adds a --json flag")));
++    daemon.set_prompt_checker(Arc::new(FixedVerdict::new(false, "adds a --json flag")));
 +    let session = daemon.host().new_session(root.to_path_buf()).await.unwrap();
 +
 +    let (end, messages) = prompt(&daemon, &session, "add a --json flag").await;
@@ -4125,7 +4150,7 @@ index 0000000..9e127ad
 +    assert!(q.task.is_none());
 +    assert_eq!(q.context.as_deref(), Some("add a --json flag"));
 +
-+    daemon.set_prompt_checker(Arc::new(FixedVerdict(true, "")));
++    daemon.set_prompt_checker(Arc::new(FixedVerdict::new(true, "")));
 +    let (end, _) = prompt(&daemon, &session, "keep going").await;
 +    assert_eq!(end, TurnEnd::Completed);
 +    assert_eq!(status_of(root, "T-001"), TaskStatus::Done);
@@ -4156,7 +4181,7 @@ index 0000000..9e127ad
 +    let spec_before = read(&root, "rizzcode/spec/master-spec.md");
 +    let drafter = Arc::new(FakeDrafter::default());
 +    let mut daemon = Daemon::open(&root, options(WcModel::new(vec![]))).await.unwrap();
-+    daemon.set_prompt_checker(Arc::new(FixedVerdict(false, "adds a --json flag")));
++    daemon.set_prompt_checker(Arc::new(FixedVerdict::new(false, "adds a --json flag")));
 +    daemon.set_change_drafter(drafter.clone());
 +    let session = daemon.host().new_session(root.clone()).await.unwrap();
 +    prompt(&daemon, &session, "add a --json flag").await;
@@ -4262,6 +4287,85 @@ index 0000000..9e127ad
 +    assert!(outcome.pending.is_empty());
 +    assert!(store(root).questions.is_empty(), "a full answer leaves nothing pending");
 +}
++
++/// Reports its open points on the first check only, so a test sees exactly one batch.
++struct OpenOnce(Mutex<Vec<&'static str>>);
++
++#[async_trait]
++impl AnswerChecker for OpenOnce {
++    async fn open_points(&self, _question: &Question, _answer: &str) -> Vec<String> {
++        std::mem::take(&mut *self.0.lock().unwrap()).into_iter().map(|p| p.to_string()).collect()
++    }
++}
++
++#[tokio::test]
++async fn test_r236_open_points_are_asked_before_a_change_is_drafted() {
++    let project = wc_project(false);
++    let root = project.path().to_path_buf();
++    let drafter = Arc::new(FakeDrafter::default());
++    let mut daemon = Daemon::open(&root, options(WcModel::new(vec![]))).await.unwrap();
++    daemon.set_prompt_checker(Arc::new(FixedVerdict::new(false, "adds a --json flag")));
++    daemon.set_change_drafter(drafter.clone());
++    daemon.set_answer_checker(Arc::new(OpenOnce(Mutex::new(vec!["Which keys?", "Pretty-printed or one line?"]))));
++    let session = daemon.host().new_session(root.clone()).await.unwrap();
++    prompt(&daemon, &session, "add a --json flag").await;
++
++    let (_, messages) = prompt(&daemon, &session, "Q-1: Print the counts as JSON").await;
++    let s = store(&root);
++    let pending: Vec<&str> = s.pending().iter().map(|q| q.id.as_str()).collect();
++    assert_eq!(pending, vec!["Q-2", "Q-3"]);
++    for (id, text) in [("Q-2", "Which keys?"), ("Q-3", "Pretty-printed or one line?")] {
++        let q = s.get(id).unwrap();
++        assert_eq!(q.kind, QuestionKind::Clarification);
++        assert_eq!(q.text, text);
++        assert!(q.context.clone().unwrap_or_default().contains("Q-1"), "{:?}", q.context);
++        assert!(messages.contains(id) && messages.contains(text), "{messages}");
++    }
++    assert!(drafter.seen.lock().unwrap().is_empty(), "nothing is drafted while points are open");
++    assert!(!root.join("rizzcode/changes").exists() || std::fs::read_dir(root.join("rizzcode/changes")).unwrap().next().is_none());
++
++    prompt(&daemon, &session, "Q-2: words and lines").await;
++    assert!(drafter.seen.lock().unwrap().is_empty(), "still one point open");
++    assert!(!root.join("rizzcode/changes/chg-1.json").exists());
++
++    prompt(&daemon, &session, "Q-3: one line").await;
++    let seen = drafter.seen.lock().unwrap().clone();
++    assert_eq!(seen.len(), 1, "drafted exactly once: {seen:?}");
++    let answer = &seen[0].1;
++    for part in ["Print the counts as JSON", "words and lines", "one line"] {
++        assert!(answer.contains(part), "{answer}");
++    }
++    assert!(root.join("rizzcode/changes/chg-1.json").exists());
++}
++
++#[tokio::test]
++async fn test_r237_open_points_are_asked_before_a_run() {
++    let project = wc_project(false);
++    let root = project.path();
++    let model = WcModel::new(honest_script()[..4].to_vec());
++    let mut daemon = Daemon::open(root, options(model.clone())).await.unwrap();
++    daemon.set_prompt_checker(Arc::new(FixedVerdict(true, "", vec!["Count blank lines as lines?", "Count a trailing newline?"])));
++    let session = daemon.host().new_session(root.to_path_buf()).await.unwrap();
++
++    let (end, messages) = prompt(&daemon, &session, "count lines").await;
++    assert!(matches!(end, TurnEnd::NeedsUser { .. }), "{end:?}");
++    assert!(model.requests.lock().unwrap().is_empty(), "no task runs and no code is written");
++    let s = store(root);
++    for (id, text) in [("Q-1", "Count blank lines as lines?"), ("Q-2", "Count a trailing newline?")] {
++        let q = s.get(id).unwrap_or_else(|| panic!("{id} is stored"));
++        assert_eq!(q.kind, QuestionKind::Clarification);
++        assert_eq!(q.text, text);
++        assert_eq!(q.task.as_ref().map(|t| t.as_str()), Some("T-001"));
++        assert!(messages.contains(id) && messages.contains(text), "one message lists both: {messages}");
++    }
++    assert_eq!(status_of(root, "T-001"), TaskStatus::Blocked);
++
++    prompt(&daemon, &session, "Q-1: yes").await;
++    assert_eq!(status_of(root, "T-001"), TaskStatus::Blocked, "one question is still open");
++    prompt(&daemon, &session, "Q-2: no").await;
++    assert_eq!(status_of(root, "T-001"), TaskStatus::Todo);
++    assert!(model.requests.lock().unwrap().is_empty(), "answering does not start the run");
++}
 diff --git a/crates/rizzd/tests/status.rs b/crates/rizzd/tests/status.rs
 index 706b77e..fa38ccf 100644
 --- a/crates/rizzd/tests/status.rs
@@ -4348,7 +4452,7 @@ index 43e63b4..3906403 100644
 +    (status.exit_code() as i32, shown)
 +}
 diff --git a/rizzcode/tests.map.json b/rizzcode/tests.map.json
-index ff32941..43ebb9e 100644
+index ff32941..5d3ffac 100644
 --- a/rizzcode/tests.map.json
 +++ b/rizzcode/tests.map.json
 @@ -1,5 +1,5 @@
@@ -4467,7 +4571,7 @@ index ff32941..43ebb9e 100644
      ],
      "R-212": [
        "test_r212_missing_file_locks_only_itself_and_bad_files_fail",
-@@ -573,6 +584,133 @@
+@@ -573,6 +584,139 @@
      ],
      "R-217": [
        "test_r217_lock_unlock_and_list"
@@ -4535,6 +4639,12 @@ index ff32941..43ebb9e 100644
 +    ],
 +    "R-235": [
 +      "test_r235_questions_over_mcp"
++    ],
++    "R-236": [
++      "test_r236_open_points_are_asked_before_a_change_is_drafted"
++    ],
++    "R-237": [
++      "test_r237_open_points_are_asked_before_a_run"
 +    ],
 +    "R-240": [
 +      "test_r240_permission_modes_parse_and_load"

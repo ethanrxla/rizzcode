@@ -1,5 +1,6 @@
 //! Questions that block only their task, at the daemon: R-221 (blocking), R-223 (status),
-//! R-224 (the answer command), R-226 (over ACP), R-227 (deviating prompts), R-231 (clarifying questions) and R-233 (drafted changes).
+//! R-224 (the answer command), R-226 (over ACP), R-227 (deviating prompts), R-231 (clarifying questions), R-233 (drafted changes),
+//! R-236 (questions before a drafted change) and R-237 (questions before a run).
 
 mod support;
 
@@ -198,12 +199,18 @@ async fn test_r226_questions_over_acp() {
     assert_eq!(status_of(root, "T-001"), TaskStatus::Done);
 }
 
-struct FixedVerdict(bool, &'static str);
+struct FixedVerdict(bool, &'static str, Vec<&'static str>);
+
+impl FixedVerdict {
+    fn new(in_spec: bool, summary: &'static str) -> Self {
+        FixedVerdict(in_spec, summary, vec![])
+    }
+}
 
 #[async_trait]
 impl PromptChecker for FixedVerdict {
     async fn check(&self, _spec_text: &str, _prompt: &str) -> PromptVerdict {
-        PromptVerdict { in_spec: self.0, summary: self.1.into() }
+        PromptVerdict { in_spec: self.0, summary: self.1.into(), open: self.2.iter().map(|p| p.to_string()).collect() }
     }
 }
 
@@ -213,7 +220,7 @@ async fn test_r227_a_deviating_prompt_raises_a_question_instead_of_running() {
     let root = project.path();
     let model = WcModel::new(honest_script()[..4].to_vec());
     let mut daemon = Daemon::open(root, options(model.clone())).await.unwrap();
-    daemon.set_prompt_checker(Arc::new(FixedVerdict(false, "adds a --json flag")));
+    daemon.set_prompt_checker(Arc::new(FixedVerdict::new(false, "adds a --json flag")));
     let session = daemon.host().new_session(root.to_path_buf()).await.unwrap();
 
     let (end, messages) = prompt(&daemon, &session, "add a --json flag").await;
@@ -226,7 +233,7 @@ async fn test_r227_a_deviating_prompt_raises_a_question_instead_of_running() {
     assert!(q.task.is_none());
     assert_eq!(q.context.as_deref(), Some("add a --json flag"));
 
-    daemon.set_prompt_checker(Arc::new(FixedVerdict(true, "")));
+    daemon.set_prompt_checker(Arc::new(FixedVerdict::new(true, "")));
     let (end, _) = prompt(&daemon, &session, "keep going").await;
     assert_eq!(end, TurnEnd::Completed);
     assert_eq!(status_of(root, "T-001"), TaskStatus::Done);
@@ -257,7 +264,7 @@ async fn test_r233_an_answered_deviation_drafts_a_change_for_approval() {
     let spec_before = read(&root, "rizzcode/spec/master-spec.md");
     let drafter = Arc::new(FakeDrafter::default());
     let mut daemon = Daemon::open(&root, options(WcModel::new(vec![]))).await.unwrap();
-    daemon.set_prompt_checker(Arc::new(FixedVerdict(false, "adds a --json flag")));
+    daemon.set_prompt_checker(Arc::new(FixedVerdict::new(false, "adds a --json flag")));
     daemon.set_change_drafter(drafter.clone());
     let session = daemon.host().new_session(root.clone()).await.unwrap();
     prompt(&daemon, &session, "add a --json flag").await;
@@ -362,4 +369,83 @@ async fn test_r231_open_points_of_a_partial_answer_become_questions() {
     let outcome = daemon.services().ask_user_tracked(which_database()).await.unwrap();
     assert!(outcome.pending.is_empty());
     assert!(store(root).questions.is_empty(), "a full answer leaves nothing pending");
+}
+
+/// Reports its open points on the first check only, so a test sees exactly one batch.
+struct OpenOnce(Mutex<Vec<&'static str>>);
+
+#[async_trait]
+impl AnswerChecker for OpenOnce {
+    async fn open_points(&self, _question: &Question, _answer: &str) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap()).into_iter().map(|p| p.to_string()).collect()
+    }
+}
+
+#[tokio::test]
+async fn test_r236_open_points_are_asked_before_a_change_is_drafted() {
+    let project = wc_project(false);
+    let root = project.path().to_path_buf();
+    let drafter = Arc::new(FakeDrafter::default());
+    let mut daemon = Daemon::open(&root, options(WcModel::new(vec![]))).await.unwrap();
+    daemon.set_prompt_checker(Arc::new(FixedVerdict::new(false, "adds a --json flag")));
+    daemon.set_change_drafter(drafter.clone());
+    daemon.set_answer_checker(Arc::new(OpenOnce(Mutex::new(vec!["Which keys?", "Pretty-printed or one line?"]))));
+    let session = daemon.host().new_session(root.clone()).await.unwrap();
+    prompt(&daemon, &session, "add a --json flag").await;
+
+    let (_, messages) = prompt(&daemon, &session, "Q-1: Print the counts as JSON").await;
+    let s = store(&root);
+    let pending: Vec<&str> = s.pending().iter().map(|q| q.id.as_str()).collect();
+    assert_eq!(pending, vec!["Q-2", "Q-3"]);
+    for (id, text) in [("Q-2", "Which keys?"), ("Q-3", "Pretty-printed or one line?")] {
+        let q = s.get(id).unwrap();
+        assert_eq!(q.kind, QuestionKind::Clarification);
+        assert_eq!(q.text, text);
+        assert!(q.context.clone().unwrap_or_default().contains("Q-1"), "{:?}", q.context);
+        assert!(messages.contains(id) && messages.contains(text), "{messages}");
+    }
+    assert!(drafter.seen.lock().unwrap().is_empty(), "nothing is drafted while points are open");
+    assert!(!root.join("rizzcode/changes").exists() || std::fs::read_dir(root.join("rizzcode/changes")).unwrap().next().is_none());
+
+    prompt(&daemon, &session, "Q-2: words and lines").await;
+    assert!(drafter.seen.lock().unwrap().is_empty(), "still one point open");
+    assert!(!root.join("rizzcode/changes/chg-1.json").exists());
+
+    prompt(&daemon, &session, "Q-3: one line").await;
+    let seen = drafter.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "drafted exactly once: {seen:?}");
+    let answer = &seen[0].1;
+    for part in ["Print the counts as JSON", "words and lines", "one line"] {
+        assert!(answer.contains(part), "{answer}");
+    }
+    assert!(root.join("rizzcode/changes/chg-1.json").exists());
+}
+
+#[tokio::test]
+async fn test_r237_open_points_are_asked_before_a_run() {
+    let project = wc_project(false);
+    let root = project.path();
+    let model = WcModel::new(honest_script()[..4].to_vec());
+    let mut daemon = Daemon::open(root, options(model.clone())).await.unwrap();
+    daemon.set_prompt_checker(Arc::new(FixedVerdict(true, "", vec!["Count blank lines as lines?", "Count a trailing newline?"])));
+    let session = daemon.host().new_session(root.to_path_buf()).await.unwrap();
+
+    let (end, messages) = prompt(&daemon, &session, "count lines").await;
+    assert!(matches!(end, TurnEnd::NeedsUser { .. }), "{end:?}");
+    assert!(model.requests.lock().unwrap().is_empty(), "no task runs and no code is written");
+    let s = store(root);
+    for (id, text) in [("Q-1", "Count blank lines as lines?"), ("Q-2", "Count a trailing newline?")] {
+        let q = s.get(id).unwrap_or_else(|| panic!("{id} is stored"));
+        assert_eq!(q.kind, QuestionKind::Clarification);
+        assert_eq!(q.text, text);
+        assert_eq!(q.task.as_ref().map(|t| t.as_str()), Some("T-001"));
+        assert!(messages.contains(id) && messages.contains(text), "one message lists both: {messages}");
+    }
+    assert_eq!(status_of(root, "T-001"), TaskStatus::Blocked);
+
+    prompt(&daemon, &session, "Q-1: yes").await;
+    assert_eq!(status_of(root, "T-001"), TaskStatus::Blocked, "one question is still open");
+    prompt(&daemon, &session, "Q-2: no").await;
+    assert_eq!(status_of(root, "T-001"), TaskStatus::Todo);
+    assert!(model.requests.lock().unwrap().is_empty(), "answering does not start the run");
 }

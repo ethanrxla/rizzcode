@@ -12,6 +12,8 @@ pub struct PromptVerdict {
     pub in_spec: bool,
     /// What the deviation is, when there is one.
     pub summary: String,
+    /// Points the prompt leaves open, to be asked before any run (R-237).
+    pub open: Vec<String>,
 }
 
 #[async_trait]
@@ -19,7 +21,7 @@ pub trait PromptChecker: Send + Sync {
     async fn check(&self, spec_text: &str, prompt: &str) -> PromptVerdict;
 }
 
-/// Asks the Plan route, offering no tools, for `{"in_spec", "summary"}` (R-228).
+/// Asks the Plan route, offering no tools, for `{"in_spec", "summary", "open"}` (R-228).
 pub struct ModelPromptChecker {
     pub router: Arc<dyn Router>,
 }
