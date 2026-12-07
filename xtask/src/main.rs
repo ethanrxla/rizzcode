@@ -1,4 +1,4 @@
-//! `cargo xtask lock` / `cargo xtask verify [--cargo-list]`
+//! `cargo xtask lock` / `cargo xtask verify [--cargo-list]` / `cargo xtask junit <path>`
 //!
 //! Guards rizzd's own test suite, independently of rizzd (which cannot guard
 //! its own tests before it is implemented).
@@ -17,6 +17,11 @@
 //! - a test file contains `#[ignore`;
 //! - with `--cargo-list`: a mapped test is missing from
 //!   `cargo test --workspace -- --list` (catches tests disabled in Cargo.toml).
+//!
+//! `junit <path>` runs `cargo test --workspace --no-fail-fast` and writes every
+//! result to `<path>` as a JUnit report keyed by bare test name, which is what
+//! `.rizzcode/project.json` points rizzd at so that `rizzd status` can report
+//! on this repository (cargo has no stable JUnit output and nextest is optional).
 
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,7 +38,8 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("lock") => lock(&root),
         Some("verify") => verify(&root, args.iter().any(|a| a == "--cargo-list")),
-        _ => Err(vec!["usage: cargo xtask lock | verify [--cargo-list]".to_owned()]),
+        Some("junit") if args.len() == 2 => junit(&root, Path::new(&args[1])),
+        _ => Err(vec!["usage: cargo xtask lock | verify [--cargo-list] | junit <path>".to_owned()]),
     };
     match result {
         Ok(msg) => {
@@ -153,11 +159,12 @@ fn verify(root: &Path, cargo_list: bool) -> Result<String, Vec<String>> {
     if spec_rev.is_none() {
         problems.push(format!("{SPEC}: no `Revision:` line"));
     }
+    let show = |r: Option<u32>| r.map_or_else(|| "(none)".to_owned(), |r| format!("r{r}"));
     if spec_rev != map_rev {
-        problems.push(format!("spec is r{spec_rev:?} but {MAP} is r{map_rev:?}"));
+        problems.push(format!("spec is {} but {MAP} is {}", show(spec_rev), show(map_rev)));
     }
     if spec_rev != lock_rev {
-        problems.push(format!("spec is r{spec_rev:?} but {LOCK} is r{lock_rev:?}"));
+        problems.push(format!("spec is {} but {LOCK} is {}", show(spec_rev), show(lock_rev)));
     }
 
     // 3. Requirement <-> map.
@@ -249,4 +256,70 @@ fn verify(root: &Path, cargo_list: bool) -> Result<String, Vec<String>> {
     } else {
         Err(problems)
     }
+}
+
+/// The bare name and outcome of one `test <path> ... <outcome>` line of
+/// `cargo test` output; doc tests (`<file> - <item> (line n)`) are skipped.
+fn parse_test_line(line: &str) -> Option<(String, &'static str)> {
+    let rest = line.strip_prefix("test ")?;
+    let (path, outcome) = rest.rsplit_once(" ... ")?;
+    let outcome = match outcome.trim() {
+        "ok" => "passed",
+        "FAILED" => "failed",
+        "ignored" => "skipped",
+        o if o.starts_with("ignored,") => "skipped",
+        _ => return None,
+    };
+    if path.contains(" - ") {
+        return None;
+    }
+    let name = path.rsplit("::").next()?.trim();
+    (!name.is_empty()).then(|| (name.to_owned(), outcome))
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn junit(root: &Path, out: &Path) -> Result<String, Vec<String>> {
+    let output = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["test", "--workspace", "--no-fail-fast"])
+        .current_dir(root)
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .map_err(|e| vec![format!("cargo test: {e}")])?;
+    // One result per bare name; if two crates share a name, the worse outcome wins.
+    let rank = |o: &str| match o {
+        "failed" => 2,
+        "skipped" => 1,
+        _ => 0,
+    };
+    let mut results: BTreeMap<String, &'static str> = BTreeMap::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if let Some((name, outcome)) = parse_test_line(line) {
+            let slot = results.entry(name).or_insert(outcome);
+            if rank(outcome) > rank(slot) {
+                *slot = outcome;
+            }
+        }
+    }
+    if results.is_empty() {
+        return Err(vec![format!("cargo test ran no tests (exit code {:?})", output.status.code())]);
+    }
+    let failures = results.values().filter(|o| **o == "failed").count();
+    let mut xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n<testsuite name=\"cargo test\" tests=\"{}\" failures=\"{failures}\">\n",
+        results.len()
+    );
+    for (name, outcome) in &results {
+        let name = xml_escape(name);
+        match *outcome {
+            "failed" => xml.push_str(&format!("<testcase name=\"{name}\"><failure message=\"failed\"/></testcase>\n")),
+            "skipped" => xml.push_str(&format!("<testcase name=\"{name}\"><skipped/></testcase>\n")),
+            _ => xml.push_str(&format!("<testcase name=\"{name}\"/>\n")),
+        }
+    }
+    xml.push_str("</testsuite>\n</testsuites>\n");
+    std::fs::write(out, xml).map_err(|e| vec![format!("{}: {e}", out.display())])?;
+    Ok(format!("{} tests, {failures} failed, written to {}", results.len(), out.display()))
 }

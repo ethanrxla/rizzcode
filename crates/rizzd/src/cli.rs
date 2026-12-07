@@ -20,9 +20,12 @@ use rizzd_core::agent::RunOutcome;
 use rizzd_core::checkpoint::{CheckpointError, Checkpointer};
 use rizzd_core::guard::TestLock;
 use rizzd_core::ids::{RunId, TaskId};
+use rizzd_core::locks::{CodeLocks, locked_blocks, project_files};
+use rizzd_core::progress::{RequirementState, progress_report};
 use rizzd_core::project::{Project, ROUTER_PATH, TEST_LOCK_PATH};
 use rizzd_core::questions::{CardKind, QuestionCard, QuestionError, UserChannel, UserResponse};
 use rizzd_core::testmap::spec_check;
+use rizzd_core::testrun::{CommandTestRunner, TestRunner};
 use rizzd_git::GitCheckpointer;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,6 +44,8 @@ pub struct Cli {
 pub enum Command {
     /// Check the master spec, test map and readiness.
     Check,
+    /// Run the tests and show how far the code is along its spec.
+    Status,
     /// Run a task, or every ready task.
     Run {
         #[arg(long)]
@@ -60,6 +65,18 @@ pub enum Command {
         #[arg(long)]
         run: String,
     },
+    /// Lock files or folders (a trailing `/`) so that no agent changes them.
+    Lock {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
+    /// Remove locks added with `rizzd lock`.
+    Unlock {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
+    /// List the locked paths and every locked block in the project.
+    Locks,
 }
 
 #[derive(Debug, Subcommand)]
@@ -73,12 +90,16 @@ pub async fn run(cli: Cli) -> i32 {
     let root = cli.project;
     let result = match cli.command {
         Command::Check => check(&root),
+        Command::Status => status(&root).await,
         Command::Run { task } => run_tasks(&root, task).await,
         Command::Acp => serve_acp(&root).await,
         Command::Mcp => serve_mcp(&root).await,
         Command::Tests { action: TestsAction::Lock } => lock_tests(&root),
         Command::Tests { action: TestsAction::Verify } => verify_tests(&root),
         Command::Restore { run } => restore(&root, &run).await,
+        Command::Lock { paths } => lock_paths(&root, &paths),
+        Command::Unlock { paths } => unlock_paths(&root, &paths),
+        Command::Locks => list_locks(&root),
     };
     match result {
         Ok(code) => code,
@@ -121,6 +142,81 @@ fn check(root: &Path) -> Exit {
         println!("{id}: in tests.map.json but not in the spec");
     }
     Ok(1)
+}
+
+/// R-217: `rizzd lock <path>...`.
+fn lock_paths(root: &Path, paths: &[String]) -> Exit {
+    let mut locks = CodeLocks::load(root).map_err(|e| e.to_string())?;
+    for p in paths {
+        locks.add(p);
+    }
+    locks.save(root).map_err(|e| e.to_string())?;
+    for p in paths {
+        println!("locked {}", stored_pattern(p));
+    }
+    Ok(0)
+}
+
+/// R-217: `rizzd unlock <path>...`.
+fn unlock_paths(root: &Path, paths: &[String]) -> Exit {
+    let mut locks = CodeLocks::load(root).map_err(|e| e.to_string())?;
+    let mut code = 0;
+    for p in paths {
+        if locks.remove(p) {
+            println!("unlocked {}", stored_pattern(p));
+        } else {
+            println!("not locked: {p}");
+            code = 1;
+        }
+    }
+    locks.save(root).map_err(|e| e.to_string())?;
+    Ok(code)
+}
+
+/// R-217: `rizzd locks`.
+fn list_locks(root: &Path) -> Exit {
+    let locks = CodeLocks::load(root).map_err(|e| e.to_string())?;
+    for p in locks.patterns() {
+        println!("path {p}");
+    }
+    for rel in project_files(root).map_err(|e| e.to_string())? {
+        let Ok(text) = std::fs::read_to_string(root.join(&rel)) else { continue };
+        for b in locked_blocks(&text) {
+            println!("block {rel}:{}-{}", b.first_line, b.last_line);
+        }
+    }
+    Ok(0)
+}
+
+/// A path as the lock file stores it.
+fn stored_pattern(p: &str) -> String {
+    let mut one = CodeLocks::default();
+    one.add(p);
+    one.patterns()[0].clone()
+}
+
+/// R-211: run the tests once and print the progress report.
+async fn status(root: &Path) -> Exit {
+    let project = load(root)?;
+    let runner = CommandTestRunner::from_command(&project.config.test_command);
+    let results = runner.run(root).await.map_err(|e| e.to_string())?;
+    let report = progress_report(&project.spec, &project.test_map, &results, &project.tasks);
+    for r in &report.requirements {
+        match &r.state {
+            RequirementState::Done => println!("✓ {} {}", r.id, r.title),
+            RequirementState::Failing { tests } => {
+                let names: Vec<&str> = tests.iter().map(|t| t.as_str()).collect();
+                println!("✗ {} {} (failing: {})", r.id, r.title, names.join(", "))
+            }
+            RequirementState::Untested => println!("? {} {} (no test)", r.id, r.title),
+        }
+    }
+    println!("spec r{}: {}/{} requirements done", report.revision, report.done(), report.total());
+    match &report.next_task {
+        Some(t) => println!("next: {} {}", t.id, t.title),
+        None => println!("next: none"),
+    }
+    Ok(if report.is_complete() { 0 } else { 1 })
 }
 
 async fn run_tasks(root: &Path, task: Option<String>) -> Exit {

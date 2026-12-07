@@ -74,12 +74,9 @@ impl TestLock {
 /// Directories never walked, whatever `.gitignore` says.
 const SKIPPED_DIRS: &[&str] = &[".git", "target", "node_modules", ".venv"];
 
-/// Every protected (test or test-config) file under `root` except the lock
-/// itself, as root-relative `/` path -> SHA-256 hex.
-fn hash_protected(root: &Path, paths: &PathPolicy) -> io::Result<BTreeMap<String, String>> {
-    use sha2::{Digest, Sha256};
-    let mut files = BTreeMap::new();
-    let walker = ignore::WalkBuilder::new(root)
+/// Walk `root`, skipping `SKIPPED_DIRS` and whatever `.gitignore` ignores.
+pub(crate) fn walk(root: &Path) -> ignore::Walk {
+    ignore::WalkBuilder::new(root)
         .hidden(false)
         .git_ignore(true)
         .git_global(false)
@@ -87,8 +84,15 @@ fn hash_protected(root: &Path, paths: &PathPolicy) -> io::Result<BTreeMap<String
         .require_git(false)
         .parents(false)
         .filter_entry(|e| !(e.file_type().is_some_and(|t| t.is_dir()) && SKIPPED_DIRS.iter().any(|d| e.file_name() == *d)))
-        .build();
-    for entry in walker {
+        .build()
+}
+
+/// Every protected (test or test-config) file under `root` except the lock
+/// itself, as root-relative `/` path -> SHA-256 hex.
+fn hash_protected(root: &Path, paths: &PathPolicy) -> io::Result<BTreeMap<String, String>> {
+    use sha2::{Digest, Sha256};
+    let mut files = BTreeMap::new();
+    for entry in walk(root) {
         let entry = entry.map_err(io::Error::other)?;
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;

@@ -1,15 +1,17 @@
 {
   "files": {
     "crates/rizzd-acp/tests/agent.rs": "7e049b1ea552ee6334d807b5ecfd694ac63c61d30d9df1da94175f6733a73b07",
-    "crates/rizzd-acp/tests/client.rs": "59d6545dacead22cfd99cfc97766915e688a17e5b293bd67ab05bb287ca7508c",
+    "crates/rizzd-acp/tests/client.rs": "457e70f816bf4837dc5d3196d23d0546b59acc6bdfc8382a72c07f72208433f4",
     "crates/rizzd-acp/tests/support/mod.rs": "2ada7c091de7282b60188859c4acdaa8f055aa79cf57dd03bc4e507cec3b28d0",
     "crates/rizzd-core/tests/agent_loop.rs": "97a7e610e17b289937855ab0966437ebc18a8c55d919c5aab2061aebe61af130",
     "crates/rizzd-core/tests/change.rs": "f6facea9c79e91b002146434b3bcc5862a473af09d82d8abdcc48420680ea15d",
-    "crates/rizzd-core/tests/gates.rs": "b99cdc5d03dbbe9144c9b6ab58cb26eed4a7807c3715173d5498f7c34a5174d7",
+    "crates/rizzd-core/tests/gates.rs": "55bce833991ad9be7057fa7cf2199f4242e700dae99ae8fe054b063f1bf2f271",
     "crates/rizzd-core/tests/guard.rs": "ec343b740f15eb09a571b767032ed86946a3efd2d23616701063dc99b13a433b",
+    "crates/rizzd-core/tests/locks.rs": "e6e0e709c976e6538e5eecdc8cf8deaf9fa8d2ca684094cb766cb7a77c139342",
     "crates/rizzd-core/tests/logs.rs": "b0fd57718b8806eb10996b92c759b7017b5cbf528b6f70df5a1869d55fbd9604",
     "crates/rizzd-core/tests/modes.rs": "b4574afa42393b1550f3ce838e9bdad29996a2c061e980103baa62c38a2746dc",
     "crates/rizzd-core/tests/paths.rs": "be66081d2be254b094472840b10cc5c592176bb92f3aa726d25b80a33f2a54f7",
+    "crates/rizzd-core/tests/progress.rs": "d22db11c58705083d66ddb4cd40559bcb2b8de34a35b5d0924ed436c617136ae",
     "crates/rizzd-core/tests/project.rs": "8bc83daefa644774db5f50833c9aa0a534a60e5113770453c1749fcdc09841e1",
     "crates/rizzd-core/tests/questions.rs": "0fec8cc1272323a03955ffdc7a0724057b189c0bbf6f97aa0e2a7714b24c94ac",
     "crates/rizzd-core/tests/run_machine.rs": "8915635306f38d6e9e34089a76a1db559ccf5dccc606a9c5da1f01b6261d839e",
@@ -26,10 +28,12 @@
     "crates/rizzd-models/tests/router.rs": "8874422ba4a7cd02b1a215d78f70ede7e44c90103d16fe7b250e41f8f1ce03a8",
     "crates/rizzd/tests/cli.rs": "ec2c4297284366975bc22b2012678032457ec6785b386cecbe212458ebfa4535",
     "crates/rizzd/tests/daemon.rs": "51e4436dd4fdbe87f260c14266d7e94064c24a8843ef9333675786f5d1f3be7e",
+    "crates/rizzd/tests/locks.rs": "1e58818801bfe9ff351aeb1bda0ca35aa30860acebc0f8d673b5d369ee7d4f67",
     "crates/rizzd/tests/phase1_gate.rs": "dda00985671bffc558db7ebe7ef16b8718069dfd46ef4029fa12f41cdde3ad10",
+    "crates/rizzd/tests/status.rs": "9205acb53b833a06a92d348ac9d7e243029c1327f01f9dae24fe85597bcd5331",
     "crates/rizzd/tests/support/mod.rs": "793a6967d87498d04a1e41ad6c111af8d7bb62098f158c3f7b54994f64450736",
-    "rizzcode/spec/master-spec.md": "369299f539ed41ce298e9da55a2fd14172e6f3060be75eaf4f6c080c310669d9",
-    "rizzcode/tests.map.json": "ac2c5869a0f270f9b5f5e641236a07bebb2bdc3d775fc19dc928df7a38f302b4"
+    "rizzcode/spec/master-spec.md": "e36e962ba1ccbfed1573ede6e8a41d562bb454859edc8f380d97d56288bf7559",
+    "rizzcode/tests.map.json": "a1407266ff828fcea8800e6ed7bebe71a528cea8efa2fdd4c4de20f13110212a"
   },
-  "specRevision": 1
+  "specRevision": 3
 }
