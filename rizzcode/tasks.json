@@ -124,10 +124,15 @@
       "id": "T-021",
       "title": "Progress report and rizzd status",
       "requirements": ["R-210", "R-211"],
-      "depends_on": [
-        "T-020"
-      ],
-      "status": "todo"
+      "depends_on": ["T-020"],
+      "status": "done"
+    },
+    {
+      "id": "T-022",
+      "title": "Code locks",
+      "requirements": ["R-212", "R-213", "R-214", "R-215", "R-216", "R-217"],
+      "depends_on": ["T-021"],
+      "status": "done"
     }
   ]
 }

@@ -19,6 +19,7 @@ pub mod gates;
 pub mod guard;
 pub mod host;
 pub mod ids;
+pub mod locks;
 pub mod log;
 pub mod memory;
 pub mod mode;
