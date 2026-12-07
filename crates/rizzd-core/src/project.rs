@@ -13,6 +13,8 @@
 use crate::guard::TestLock;
 use crate::ids::{ReqId, TaskId};
 use crate::paths::PathPolicy;
+use crate::pending::QuestionStore;
+use crate::permissions::PermissionMode;
 use crate::spec::{MasterSpec, SpecError};
 use crate::testmap::{TestMap, TestMapError};
 use serde::{Deserialize, Serialize};
@@ -34,6 +36,8 @@ pub enum TaskStatus {
     Todo,
     InProgress,
     Done,
+    /// Waits on the answer to a question (R-221).
+    Blocked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +93,8 @@ pub struct ProjectConfig {
     pub test_command: Vec<String>,
     pub max_steps: u32,
     pub max_consecutive_failures: u32,
+    /// How often the user is asked (R-240); `auto` by default.
+    pub permission_mode: PermissionMode,
 }
 
 impl Default for ProjectConfig {
@@ -97,6 +103,7 @@ impl Default for ProjectConfig {
             test_command: vec!["python".into(), "-m".into(), "pytest".into(), "-q".into(), "--junitxml={junit}".into()],
             max_steps: 40,
             max_consecutive_failures: 3,
+            permission_mode: PermissionMode::Auto,
         }
     }
 }
@@ -128,6 +135,8 @@ pub struct Project {
     /// `None` when `rizzcode/tests.lock.json` does not exist yet.
     pub lock: Option<TestLock>,
     pub paths: PathPolicy,
+    /// `rizzcode/questions.json` (R-222).
+    pub questions: QuestionStore,
 }
 
 impl Project {
@@ -157,7 +166,9 @@ impl Project {
             Some(s) => Some(TestLock::from_json(&s).map_err(|e| invalid(TEST_LOCK_PATH, &e))?),
             None => None,
         };
-        Ok(Project { root: root.to_path_buf(), spec_text, spec, test_map, tasks, config, lock, paths: PathPolicy::default() })
+        // Loading the question store (R-222): scaffold, implemented after the r4 lock.
+        let questions = QuestionStore::default();
+        Ok(Project { root: root.to_path_buf(), spec_text, spec, test_map, tasks, config, lock, paths: PathPolicy::default(), questions })
     }
 
     /// Persist `self.tasks` to `rizzcode/tasks.json`.

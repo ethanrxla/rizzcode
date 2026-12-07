@@ -183,6 +183,7 @@ async fn test_r147_restore_last_stable_rolls_code_and_chat_back() {
     assert_eq!(fs::read_to_string(d.join("keep.txt")).unwrap(), "in the stable checkpoint\n");
     assert!(!d.join("new.txt").exists(), "files from later checkpoints are removed");
     assert!(d.join("mine.txt").exists(), "files no checkpoint knows about are kept");
+    assert_eq!(restored.kept, vec!["mine.txt".to_owned()]);
 }
 
 #[tokio::test]

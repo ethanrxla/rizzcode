@@ -125,3 +125,20 @@ fn test_r210_names_the_next_ready_task() {
     let report = progress_report(&spec(), &map(), &run, &tasks(TaskStatus::Done, TaskStatus::Done));
     assert_eq!(report.next_task, None);
 }
+
+#[test]
+fn test_r210_a_done_task_whose_tests_fail_is_regressed() {
+    let run = results(&[
+        ("test_r001_a", TestOutcome::Passed),
+        ("test_r001_b", TestOutcome::Failed { message: None }),
+        ("test_r002_a", TestOutcome::Passed),
+    ]);
+    let report = progress_report(&spec(), &map(), &run, &tasks(TaskStatus::Done, TaskStatus::Done));
+    assert_eq!(report.regressed, vec![TaskId::new("T-001")]);
+    assert_eq!(report.next_task.map(|t| t.id), Some(TaskId::new("T-001")), "a regressed task no longer counts as done");
+
+    let run = results(&[("test_r001_a", TestOutcome::Passed), ("test_r001_b", TestOutcome::Passed), ("test_r002_a", TestOutcome::Passed)]);
+    let report = progress_report(&spec(), &map(), &run, &tasks(TaskStatus::Done, TaskStatus::Done));
+    assert!(report.regressed.is_empty());
+    assert_eq!(report.next_task, None);
+}

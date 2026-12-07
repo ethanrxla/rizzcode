@@ -1,6 +1,7 @@
-//! Test runner and project files: R-110..R-114.
+//! Test runner and project files: R-110..R-114, and R-079, R-240 (run limits and the permission mode in project.json).
 
 use rizzd_core::ids::{ReqId, TaskId, TestName};
+use rizzd_core::permissions::PermissionMode;
 use rizzd_core::project::{Project, ProjectConfig, ProjectError, TaskList, TaskStatus};
 use rizzd_core::results::TestOutcome;
 use rizzd_core::testrun::{CommandTestRunner, TestRunError, TestRunner};
@@ -144,4 +145,36 @@ fn test_r114_next_ready_respects_dependencies_and_order() {
     assert_eq!(list.next_ready().map(|t| t.id.as_str()), Some("T-002"));
     list.set_status(&TaskId::new("T-002"), TaskStatus::Done).unwrap();
     assert_eq!(list.next_ready(), None);
+}
+
+#[test]
+fn test_r079_run_limits_default_to_40_steps_and_3_failures() {
+    let dir = project_dir();
+    let p = Project::load(dir.path()).unwrap();
+    assert_eq!((p.config.max_steps, p.config.max_consecutive_failures), (40, 3));
+    write(dir.path(), ".rizzcode/project.json", r#"{"max_steps": 2}"#);
+    assert_eq!(Project::load(dir.path()).unwrap().config.max_steps, 2);
+}
+
+#[test]
+fn test_r240_permission_modes_parse_and_load() {
+    for (id, mode) in [
+        ("manual", PermissionMode::Manual),
+        ("auto", PermissionMode::Auto),
+        ("full_access", PermissionMode::FullAccess),
+        ("dangerously_bypass", PermissionMode::DangerouslyBypass),
+    ] {
+        assert_eq!(id.parse::<PermissionMode>().unwrap(), mode);
+        assert_eq!(mode.id(), id);
+        assert_eq!(mode.to_string(), id);
+    }
+    assert!("yolo".parse::<PermissionMode>().is_err());
+
+    let dir = project_dir();
+    assert_eq!(Project::load(dir.path()).unwrap().config.permission_mode, PermissionMode::Auto);
+    assert_eq!(ProjectConfig::default().permission_mode, PermissionMode::Auto);
+    write(dir.path(), ".rizzcode/project.json", r#"{"permission_mode": "full_access"}"#);
+    assert_eq!(Project::load(dir.path()).unwrap().config.permission_mode, PermissionMode::FullAccess);
+    write(dir.path(), ".rizzcode/project.json", r#"{"permission_mode": "yolo"}"#);
+    assert!(matches!(Project::load(dir.path()), Err(ProjectError::Invalid { .. })));
 }

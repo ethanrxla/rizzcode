@@ -1,12 +1,13 @@
-//! rizzd's MCP server: R-180..R-189. Raw JSON-RPC over an in-memory pipe.
+//! rizzd's MCP server: R-180..R-189 and R-235. Raw JSON-RPC over an in-memory pipe.
 
 mod support;
 
 use async_trait::async_trait;
 use rizzd_core::change::{ChangeProposal, ChangeStatus};
 use rizzd_core::checkpoint::CheckpointInfo;
-use rizzd_core::host::{LogChange, ProjectServices, ProposalReceipt, ServiceError, SpecSnapshot, TestReport};
+use rizzd_core::host::{AskOutcome, LogChange, ProjectServices, ProposalReceipt, ServiceError, SpecSnapshot, TestReport};
 use rizzd_core::ids::{CheckpointId, ReqId, RunId, TaskId, TestName};
+use rizzd_core::pending::{QuestionAnswer, QuestionKind, QuestionStore, StoredQuestion};
 use rizzd_core::project::{Task, TaskStatus};
 use rizzd_core::questions::{Answer, Question};
 use rizzd_core::results::{TestOutcome, TestResults};
@@ -26,6 +27,9 @@ struct FakeServices {
     logged: Mutex<Vec<LogChange>>,
     fail_tests: Mutex<bool>,
     decide: Mutex<bool>,
+    answers: Mutex<Vec<(String, QuestionAnswer)>>,
+    /// Set: `ask_user` leaves these questions pending, with the answer or skipped.
+    pending: Mutex<Option<(Option<&'static str>, Vec<&'static str>)>>,
 }
 
 fn tasks() -> Vec<Task> {
@@ -85,7 +89,7 @@ impl ProjectServices for FakeServices {
     async fn ask_user(&self, question: Question) -> Result<Answer, ServiceError> {
         self.questions.lock().unwrap().push(question.clone());
         if *self.decide.lock().unwrap() {
-            Ok(Answer::Decided { question_id: question.id, pick: "SQLite".into(), reason: "one file".into() })
+            Ok(Answer::Decided { question_id: question.id, pick: "SQLite".into(), reason: "one file, no server".into() })
         } else {
             Ok(Answer::Given { question_id: question.id, text: "Postgres".into() })
         }
@@ -94,6 +98,34 @@ impl ProjectServices for FakeServices {
         self.logged.lock().unwrap().push(change);
         Ok(())
     }
+    async fn ask_user_tracked(&self, question: Question) -> Result<AskOutcome, ServiceError> {
+        let set = self.pending.lock().unwrap().clone();
+        let Some((answer, pending)) = set else {
+            return Ok(AskOutcome { answer: Some(self.ask_user(question).await?), pending: vec![] });
+        };
+        let answer = answer.map(|text| Answer::Given { question_id: question.id, text: text.into() });
+        Ok(AskOutcome { answer, pending: pending.into_iter().map(String::from).collect() })
+    }
+    async fn list_questions(&self) -> Result<Vec<StoredQuestion>, ServiceError> {
+        Ok(pending_store().pending().into_iter().cloned().collect())
+    }
+    async fn answer_question(&self, id: String, answer: QuestionAnswer) -> Result<StoredQuestion, ServiceError> {
+        self.answers.lock().unwrap().push((id.clone(), answer.clone()));
+        let mut store = pending_store();
+        store.answer(&id, answer).cloned().map_err(|e| ServiceError::Failed(e.to_string()))
+    }
+}
+
+/// One pending question, Q-1 about T-001.
+fn pending_store() -> QuestionStore {
+    let mut store = QuestionStore::default();
+    store.add(
+        Some(TaskId::new("T-001")),
+        QuestionKind::TestsPassedBeforeCode,
+        "These tests passed before any code was written.".into(),
+        None,
+    );
+    store
 }
 
 async fn start() -> (Peer, Arc<FakeServices>) {
@@ -163,7 +195,7 @@ async fn test_r180_handshake_names_rizzd_and_offers_tools() {
 }
 
 #[tokio::test]
-async fn test_r181_lists_exactly_the_seven_project_tools() {
+async fn test_r181_lists_exactly_the_nine_project_tools() {
     let (mut peer, _s) = initialized().await;
     let r = peer.request(1, "tools/list", json!({})).await;
     let tools = r["result"]["tools"].as_array().unwrap();
@@ -182,6 +214,9 @@ async fn test_r181_lists_exactly_the_seven_project_tools() {
     assert_eq!(required, vec!["reason", "spec_diff", "test_diff"]);
     let required: Vec<String> = serde_json::from_value(schema("ask_user")["required"].clone()).unwrap();
     assert_eq!(required, vec!["question"]);
+    let required: Vec<String> = serde_json::from_value(schema("answer_question")["required"].clone()).unwrap();
+    assert_eq!(required, vec!["id"]);
+    assert_eq!(TOOL_NAMES.len(), 9);
 }
 
 #[tokio::test]
@@ -234,7 +269,7 @@ async fn test_r186_checkpoint_and_log_change_reach_the_project() {
 }
 
 #[tokio::test]
-async fn test_r187_ask_user_returns_the_answer_text() {
+async fn test_r187_ask_user_returns_the_answer_and_the_reason() {
     let (mut peer, s) = initialized().await;
     let r = call(&mut peer, 1, "ask_user", json!({"question": "Which database?", "options": ["Postgres", "SQLite"]})).await;
     assert_eq!(structured(&r), json!({"answer": "Postgres"}));
@@ -244,7 +279,7 @@ async fn test_r187_ask_user_returns_the_answer_text() {
 
     *s.decide.lock().unwrap() = true;
     let r = call(&mut peer, 2, "ask_user", json!({"question": "Which database?"})).await;
-    assert_eq!(structured(&r), json!({"answer": "SQLite"}), "a decided answer is its pick");
+    assert_eq!(structured(&r), json!({"answer": "SQLite", "reason": "one file, no server"}), "a decided answer is its pick and reason");
     assert!(s.questions.lock().unwrap()[1].options.is_empty());
 }
 
@@ -271,4 +306,46 @@ async fn test_r189_bad_calls_are_errors_not_crashes() {
     // Still serving.
     let r = call(&mut peer, 3, "get_spec", json!({})).await;
     assert_eq!(structured(&r)["revision"], 3);
+}
+
+#[tokio::test]
+async fn test_r235_questions_over_mcp() {
+    let (mut peer, s) = initialized().await;
+    let r = call(&mut peer, 1, "list_questions", json!({})).await;
+    let listed = structured(&r);
+    let q = &listed["questions"][0];
+    assert_eq!(listed["questions"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(q["id"], "Q-1");
+    assert_eq!(q["task"], "T-001");
+    assert_eq!(q["kind"], "tests_passed_before_code");
+    assert_eq!(q["text"], "These tests passed before any code was written.");
+    assert_eq!(q["options"], json!(["The feature already exists: mark the task done", "Strengthen the tests through the change flow"]));
+
+    let r = call(&mut peer, 2, "answer_question", json!({"id": "Q-1", "pick": 0})).await;
+    assert_eq!(structured(&r), json!({"id": "Q-1", "answer": "The feature already exists: mark the task done"}));
+    assert_eq!(s.answers.lock().unwrap()[0], ("Q-1".to_owned(), QuestionAnswer::Pick(0)));
+
+    let is_error = |r: &Value| r.get("error").is_some() || r["result"]["isError"] == json!(true);
+    let r = peer.request(3, "tools/call", json!({"name": "answer_question", "arguments": {"id": "Q-1"}})).await;
+    assert!(is_error(&r), "no answer and no pick: {r}");
+    let r = peer.request(4, "tools/call", json!({"name": "answer_question", "arguments": {"id": "Q-9", "answer": "yes"}})).await;
+    assert!(is_error(&r), "unknown question: {r}");
+}
+
+#[tokio::test]
+async fn test_r231_ask_user_reports_what_is_still_pending() {
+    let (mut peer, s) = initialized().await;
+    *s.pending.lock().unwrap() = Some((None, vec!["Q-1"]));
+    let r = call(&mut peer, 1, "ask_user", json!({"question": "Which database?"})).await;
+    let out = structured(&r);
+    assert!(out.get("answer").is_none(), "{out}");
+    assert_eq!(out["pending"], json!(["Q-1"]));
+    let note = out["note"].as_str().unwrap_or_default().to_lowercase();
+    assert!(note.contains("not answered") && note.contains("do not decide"), "{note}");
+
+    *s.pending.lock().unwrap() = Some((Some("Postgres"), vec!["Q-2"]));
+    let r = call(&mut peer, 2, "ask_user", json!({"question": "Which database, and which version?"})).await;
+    let out = structured(&r);
+    assert_eq!(out["answer"], "Postgres");
+    assert_eq!(out["pending"], json!(["Q-2"]));
 }

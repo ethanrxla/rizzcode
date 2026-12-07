@@ -13,6 +13,8 @@ use rizzd_core::gates::{GateDecision, GateStack, Refusal};
 use rizzd_core::guard::EditKind;
 use rizzd_core::locks::{LockGuard, locked_blocks, project_files};
 use rizzd_core::mode::Action;
+use rizzd_core::permissions::PermissionMode;
+use rizzd_core::questions::QuestionBroker;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -68,6 +70,10 @@ pub struct ExternalAgent {
     /// Contents of the files the user locked, or that held locked blocks,
     /// when the session started (R-216).
     lock_snapshot: std::sync::Mutex<BTreeMap<String, Vec<u8>>>,
+    /// The permission mode and the broker for permission cards (R-176, R-242).
+    permissions: std::sync::Mutex<(PermissionMode, Option<Arc<dyn QuestionBroker>>)>,
+    /// Whether sessions work in their own git worktree (R-254).
+    worktree: std::sync::atomic::AtomicBool,
     /// Dropping this ends the connection.
     _stop: oneshot::Sender<()>,
     /// The agent process, when rizzd started it; killed on drop.
@@ -180,6 +186,8 @@ impl ExternalAgent {
             agent_name,
             snapshot: std::sync::Mutex::new(BTreeMap::new()),
             lock_snapshot: std::sync::Mutex::new(BTreeMap::new()),
+            permissions: std::sync::Mutex::new((PermissionMode::Auto, None)),
+            worktree: std::sync::atomic::AtomicBool::new(false),
             _stop: stop_tx,
             child: None,
         })
@@ -212,6 +220,18 @@ impl ExternalAgent {
     /// `agentInfo.name` from the agent's `initialize` response.
     pub fn agent_name(&self) -> Option<String> {
         self.agent_name.clone()
+    }
+
+    /// Answer permission requests for `mode`, asking through `broker` when the
+    /// policy says Ask (R-176, R-242). Scaffold: stored only until the r4 lock.
+    pub fn set_permissions(&self, mode: PermissionMode, broker: Arc<dyn QuestionBroker>) {
+        *self.permissions.lock().unwrap_or_else(|e| e.into_inner()) = (mode, Some(broker));
+    }
+
+    /// Give each new session its own git worktree (R-254). Scaffold: stored
+    /// only until the r4 lock.
+    pub fn set_worktree(&self, on: bool) {
+        self.worktree.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// `session/new` with `cwd` = project root and one MCP server named

@@ -81,6 +81,20 @@ pub enum Refusal {
         path: PathBuf,
         lines: Option<(usize, usize)>,
     },
+    /// A new test file whose path the user has not approved (R-057).
+    TestNotApproved {
+        path: PathBuf,
+    },
+    /// An outside tool that is not on the Plan/Review allowlist (R-244).
+    ToolNotAllowed {
+        tool: String,
+        mode: Mode,
+    },
+    /// An edit outside the lines an edit comment names (R-258).
+    OutOfScope {
+        path: PathBuf,
+        lines: (usize, usize),
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -119,6 +133,17 @@ impl fmt::Display for Refusal {
                  Ask the user to unlock it if it must change.",
                 path.display()
             ),
+            Refusal::TestNotApproved { path } => write!(
+                f,
+                "{} would be a new test file. New tests go through the change flow: propose them and wait for the user's approval.",
+                path.display()
+            ),
+            Refusal::ToolNotAllowed { tool, mode } => {
+                write!(f, "{tool} is not on the allow list for {} mode in .rizzcode/mcp.json; the user can allow it.", mode.id())
+            }
+            Refusal::OutOfScope { path, lines: (first, last) } => {
+                write!(f, "This edit is limited to {} lines {first}-{last}: change only those lines.", path.display())
+            }
         }
     }
 }
@@ -263,6 +288,22 @@ impl GateStack {
             return decision;
         }
         self.red.check_write(path)
+    }
+}
+
+impl GateStack {
+    /// Let the test guard and the lock guard allow edits to the approved
+    /// paths, when the approvals are for `spec_revision` (R-250).
+    pub fn apply_approvals(&mut self, approved: &crate::locks::ApprovedPaths, spec_revision: u32) {
+        let _ = (approved, spec_revision);
+        todo!("R-250: scaffold, implemented after the r4 lock")
+    }
+
+    /// The lock refusal an allowed edit would have got without its approval,
+    /// so the caller can report `LockLifted` and `Relocked` (R-250).
+    pub fn lifted_lock(&self, action: &Action, content: Option<&str>) -> Option<Refusal> {
+        let _ = (action, content);
+        todo!("R-250: scaffold, implemented after the r4 lock")
     }
 }
 

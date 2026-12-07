@@ -188,6 +188,11 @@ fn test_r050_gate_stack_applies_mode_then_guard_then_red() {
     assert!(matches!(refused(code.check(&w("rizzcode/tests/test_wc.py"), Some("x"))), Refusal::TestProtected { .. }));
     assert_eq!(refused(code.check(&w("wc.py"), Some("print(1)"))), Refusal::NoRedTest);
     assert_eq!(code.check(&Action::Read { path: "wc.py".into() }, None), GateDecision::Allow);
+    assert_eq!(
+        refused(code.check(&w("rizzcode/tests/test_new.py"), Some("def test_r001_b(): pass"))),
+        Refusal::TestNotApproved { path: PathBuf::from("rizzcode/tests/test_new.py") }
+    );
+    code.guard.approve("rizzcode/tests/test_new.py");
     assert_eq!(code.check(&w("rizzcode/tests/test_new.py"), Some("def test_r001_b(): pass")), GateDecision::Allow);
 
     code.red.observe(&results(&[("test_r001_a", false)]));

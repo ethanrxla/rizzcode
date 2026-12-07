@@ -71,10 +71,10 @@ fn test_r072_red_moves_to_green_when_a_task_test_fails() {
 }
 
 #[test]
-fn test_r072_red_with_everything_passing_goes_to_checkpointing() {
+fn test_r072_red_with_everything_passing_stops_tests_passed_before_code() {
     let mut m = to_red();
     m.handle(tests_ran(&[("test_task", true), ("test_old", true)])).unwrap();
-    assert_eq!(m.state(), &RunState::Checkpointing);
+    assert_eq!(m.state(), &RunState::Stopped { reason: StopReason::TestsPassedBeforeCode { tests: vec![t("test_task")] } });
 }
 
 #[test]

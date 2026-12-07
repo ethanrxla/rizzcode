@@ -1,4 +1,4 @@
-//! The status command: R-211.
+//! The status command: R-211, with regressed tasks (r4).
 
 mod support;
 
@@ -70,6 +70,27 @@ fn test_r211_status_reports_each_requirement_and_the_next_task() {
     assert_eq!(code, 0, "{out}");
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines, vec!["✓ R-001 Count words", "✓ R-002 Count lines", "spec r1: 2/2 requirements done", "next: none"]);
+}
+
+#[test]
+fn test_r211_status_shows_done_tasks_whose_tests_fail_as_regressed() {
+    let project = wc_project(false);
+    let root = project.path();
+    set_tasks_done(root, &["T-001", "T-002"]);
+    let (code, out) = status(root);
+    assert_eq!(code, 1, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "✗ R-001 Count words (failing: test_r001_counts_words)",
+            "✗ R-002 Count lines (failing: test_r002_counts_lines)",
+            "spec r1: 0/2 requirements done",
+            "regressed: T-001 Count words",
+            "regressed: T-002 Count lines",
+            "next: T-001 Count words",
+        ]
+    );
 }
 
 #[test]

@@ -36,8 +36,25 @@ impl Default for RunConfig {
 pub enum StopReason {
     Cancelled,
     MaxSteps,
-    TestKeepsFailing { test: TestName, attempts: u32 },
-    ModelError { message: String },
+    TestKeepsFailing {
+        test: TestName,
+        attempts: u32,
+    },
+    ModelError {
+        message: String,
+    },
+    /// The task's tests passed before any of them was seen failing (R-218).
+    TestsPassedBeforeCode {
+        tests: Vec<TestName>,
+    },
+    /// The drift check flagged the green diff (R-095).
+    Drift {
+        flags: Vec<crate::agent::DriftFlag>,
+    },
+    /// The spec cross-check found a contradiction (R-219).
+    SpecContradiction {
+        conflicts: Vec<crate::agent::SpecConflict>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

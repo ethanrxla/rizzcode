@@ -1,10 +1,11 @@
-//! Code locks: R-212..R-215 (lock file, locked blocks, lock guard, gate stack).
+//! Code locks: R-212..R-215 (lock file, locked blocks, lock guard, gate stack), and R-250, R-252, R-255
+//! (approved paths, reverting only the locked parts, unclosed markers).
 //! Marker lines are built from strings so that this file holds no marker line.
 
 use rizzd_core::gates::{GateDecision, GateStack, RedGate, Refusal};
 use rizzd_core::guard::{EditKind, TestGuard, TestLock};
 use rizzd_core::ids::TestName;
-use rizzd_core::locks::{CodeLocks, LockGuard, LocksError, locked_blocks};
+use rizzd_core::locks::{ApprovedPaths, CodeLocks, LockGuard, LocksError, locked_blocks, revert_locked, unclosed_locks};
 use rizzd_core::mode::{Action, Mode, ModePolicy};
 use rizzd_core::paths::PathPolicy;
 use rizzd_core::results::{TestOutcome, TestResults};
@@ -115,17 +116,25 @@ fn test_r214_locked_blocks_must_survive_unchanged() {
     let modify = |new: &str| guard.check_edit(Path::new("app.py"), EditKind::Modify, Some(&old), Some(new));
     let block = locked("app.py", Some((3, 5)));
 
-    // Allowed: outside the block, moved down, a second block, line endings.
+    // Allowed: outside the block, moved down, line endings.
     let mut outside = app();
     outside[7] = "    return 2".into();
     assert_eq!(modify(&text(&outside)), GateDecision::Allow);
     let mut moved = vec!["# header".to_owned(), "".to_owned()];
     moved.extend(app());
     assert_eq!(modify(&text(&moved)), GateDecision::Allow);
+    assert_eq!(modify(&(app().join("\r\n") + "\r\n")), GateDecision::Allow);
+
+    // Only the user adds locks: a second block, or a marker in a file that had none.
     let mut second = app();
     second.extend([format!("# {LOCK}"), "PI = 3".into(), format!("# {UNLOCK}")]);
-    assert_eq!(modify(&text(&second)), GateDecision::Allow);
-    assert_eq!(modify(&(app().join("\r\n") + "\r\n")), GateDecision::Allow);
+    assert_eq!(refused(modify(&text(&second))), locked("app.py", Some((9, 9))));
+    let free_new = format!("# {LOCK}\nx = 1\n");
+    assert_eq!(
+        refused(guard.check_edit(Path::new("free.py"), EditKind::Modify, Some("x = 1\n"), Some(&free_new))),
+        locked("free.py", Some((1, 1)))
+    );
+    assert_eq!(guard.check_edit(Path::new("free.py"), EditKind::Modify, Some("x = 1\n"), Some("x = 2\n")), GateDecision::Allow);
 
     // Refused: inside the block, the unlock marker removed, the file deleted.
     let mut inside = app();
@@ -182,4 +191,69 @@ fn test_r215_gate_stack_applies_the_lock_guard_after_the_mode_policy() {
     let mut outside = app();
     outside[7] = "    return 2".into();
     assert_eq!(code.check(&w("app.py"), Some(&text(&outside))), GateDecision::Allow);
+}
+
+fn stack_at(dir: &Path, lock_file: &str, revision: u32) -> GateStack {
+    let mut g = stack(dir, Mode::Code, lock_file);
+    let approved = ApprovedPaths::load(dir).expect("valid approvals").expect("an approvals file");
+    g.apply_approvals(&approved, revision);
+    g
+}
+
+#[test]
+fn test_r250_approved_paths_lift_locks_for_their_revision_only() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.py"), text(&app())).unwrap();
+    std::fs::create_dir_all(dir.path().join(".rizzcode")).unwrap();
+    std::fs::write(dir.path().join(".rizzcode/approved.json"), r#"{"specRevision": 4, "paths": ["app.py", "rizzcode/tests/test_wc.py"]}"#)
+        .unwrap();
+    let w = |p: &str| Action::Write { path: PathBuf::from(p) };
+    let mut inside = app();
+    inside[3] = "TAX = 0.25".into();
+
+    let mut at4 = stack_at(dir.path(), "{\"paths\": []}", 4);
+    at4.red.observe(&results(&["test_r001_a"]));
+    assert_eq!(at4.check(&w("app.py"), Some(&text(&inside))), GateDecision::Allow);
+    assert_eq!(at4.lifted_lock(&w("app.py"), Some(&text(&inside))), Some(locked("app.py", Some((3, 5)))));
+    assert_eq!(at4.check(&w("rizzcode/tests/test_wc.py"), Some("def test_r001_a(): pass\n")), GateDecision::Allow);
+
+    let mut at5 = stack_at(dir.path(), "{\"paths\": []}", 5);
+    at5.red.observe(&results(&["test_r001_a"]));
+    assert_eq!(refused(at5.check(&w("app.py"), Some(&text(&inside)))), locked("app.py", Some((3, 5))));
+    assert!(matches!(refused(at5.check(&w("rizzcode/tests/test_wc.py"), Some("x"))), Refusal::TestProtected { .. }));
+
+    for p in [".rizzcode/approved.json", "rizzcode/questions.json", ".rizzcode/locks.json"] {
+        assert!(CodeLocks::default().is_locked(Path::new(p)), "{p} is always locked");
+        assert_eq!(refused(at4.check(&w(p), Some("{}"))), locked(p, None));
+    }
+}
+
+#[test]
+fn test_r252_reverts_only_the_locked_parts() {
+    let old = text(&app());
+    let mut edited = app();
+    edited[0] = "import cmath".into();
+    edited[3] = "TAX = 0.0".into();
+    let r = revert_locked(&old, &text(&edited));
+    let mut expected = app();
+    expected[0] = "import cmath".into();
+    assert_eq!(r.text, text(&expected), "the block is back, the edit outside it stays");
+    assert!(!r.whole_file);
+
+    let mut unmarked = app();
+    unmarked.remove(4);
+    unmarked[3] = "TAX = 0.0".into();
+    let r = revert_locked(&old, &text(&unmarked));
+    assert_eq!(r.text, old, "without the same markers, the whole old text comes back");
+    assert!(r.whole_file);
+}
+
+#[test]
+fn test_r255_finds_lock_markers_with_no_unlock() {
+    let t =
+        [format!("# {LOCK}"), "A = 1".to_owned(), format!("# {UNLOCK}"), "".to_owned(), format!("# {LOCK} the rest"), "B = 2".to_owned()]
+            .join("\n")
+            + "\n";
+    assert_eq!(unclosed_locks(&t), vec![5]);
+    assert!(unclosed_locks(&text(&app())).is_empty());
 }

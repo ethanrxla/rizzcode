@@ -46,6 +46,40 @@ pub struct DriftReport {
 #[error("drift check failed: {0}")]
 pub struct DriftError(pub String);
 
+/// A conflict between a task's requirement and another one (R-219).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecConflict {
+    pub requirement: ReqId,
+    /// The other requirement, if the checker named one.
+    pub with: Option<ReqId>,
+    pub reason: String,
+    /// A real contradiction blocks the task; anything else is a warning.
+    pub contradiction: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("spec cross-check failed: {0}")]
+pub struct CheckError(pub String);
+
+/// Cross-references a task's requirements against the rest of the spec (R-219).
+#[async_trait]
+pub trait SpecCrossChecker: Send + Sync {
+    async fn check(&self, task: &[Requirement], others: &[Requirement]) -> Result<Vec<SpecConflict>, CheckError>;
+}
+
+/// Asks the Plan route, offering no tools, for `{"conflicts": [...]}` (R-220).
+pub struct ModelSpecCrossChecker {
+    pub router: Arc<dyn Router>,
+}
+
+#[async_trait]
+impl SpecCrossChecker for ModelSpecCrossChecker {
+    async fn check(&self, task: &[Requirement], others: &[Requirement]) -> Result<Vec<SpecConflict>, CheckError> {
+        let _ = (task, others, &self.router);
+        todo!("R-220: scaffold, implemented after the r4 lock")
+    }
+}
+
 /// After a task is green, compare its diff to the requirement text and flag
 /// code the spec never asked for. Flags are reported, they do not block.
 #[async_trait]
@@ -107,15 +141,27 @@ pub struct LoopDeps {
     pub checkpointer: Arc<dyn Checkpointer>,
     pub questions: Arc<dyn QuestionBroker>,
     pub drift: Arc<dyn DriftChecker>,
+    /// The spec cross-check run before the first step (R-219).
+    pub spec_check: Arc<dyn SpecCrossChecker>,
     pub events: EventSink,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum RunOutcome {
-    TaskDone { checkpoint: CheckpointInfo },
-    Refused { refusal: Refusal },
-    Stopped { reason: StopReason },
+    TaskDone {
+        checkpoint: CheckpointInfo,
+    },
+    Refused {
+        refusal: Refusal,
+    },
+    Stopped {
+        reason: StopReason,
+    },
+    /// The task waits on the answer to this question (R-221).
+    Blocked {
+        question: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -130,11 +176,21 @@ pub enum LoopError {
 
 pub struct AgentLoop {
     deps: LoopDeps,
+    /// Anchored comments for the run (R-257, R-258).
+    comments: Vec<crate::comments::AnchoredComment>,
 }
 
 impl AgentLoop {
     pub fn new(deps: LoopDeps) -> Self {
-        Self { deps }
+        Self { deps, comments: Vec::new() }
+    }
+
+    /// Give the run anchored comments: queued ones go into its first message,
+    /// and an edit comment also limits what it may write (R-257, R-258).
+    /// Scaffold: stored only; used after the r4 lock.
+    pub fn with_comments(mut self, comments: Vec<crate::comments::AnchoredComment>) -> Self {
+        self.comments = comments;
+        self
     }
 
     pub async fn run_task(&self, run: &RunId, task_id: &TaskId, mode: Mode, cancel: CancellationToken) -> Result<RunOutcome, LoopError> {
@@ -387,6 +443,7 @@ impl AgentLoop {
             RunOutcome::TaskDone { .. } => "task_done".to_owned(),
             RunOutcome::Refused { .. } => "refused".to_owned(),
             RunOutcome::Stopped { reason } => format!("stopped: {}", stop_label(reason)),
+            RunOutcome::Blocked { question } => format!("blocked: {question}"),
         };
         self.deps.events.emit(RunEvent::RunFinished { outcome: label });
         outcome
@@ -419,6 +476,11 @@ fn stop_label(reason: &StopReason) -> String {
         StopReason::MaxSteps => "max_steps".into(),
         StopReason::TestKeepsFailing { test, attempts } => format!("{test} failed {attempts} times in a row"),
         StopReason::ModelError { message } => format!("model error: {message}"),
+        StopReason::TestsPassedBeforeCode { tests } => {
+            format!("tests passed before any code was written: {}", tests.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(", "))
+        }
+        StopReason::Drift { flags } => format!("drift: {} flag(s)", flags.len()),
+        StopReason::SpecContradiction { conflicts } => format!("spec contradiction: {} conflict(s)", conflicts.len()),
     }
 }
 

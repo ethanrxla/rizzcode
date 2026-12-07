@@ -68,14 +68,15 @@ async fn test_r207_restore_returns_to_the_last_stable_checkpoint() {
     cp.checkpoint(&run, input(true)).await.unwrap();
     write(&root, "wc.py", "garbage\n");
     cp.checkpoint(&run, input(false)).await.unwrap();
+    write(&root, "notes.txt", "the user's notes\n");
 
     let root2 = root.clone();
-    tokio::task::spawn_blocking(move || {
-        rizzd(&root2).args(["restore", "--run", "run-7"]).assert().code(0);
-    })
-    .await
-    .unwrap();
+    let out = tokio::task::spawn_blocking(move || rizzd(&root2).args(["restore", "--run", "run-7"]).output().unwrap()).await.unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.lines().any(|l| l == "kept notes.txt"), "{stdout}");
     assert_eq!(read(&root, "wc.py"), WC_WORDS);
+    assert_eq!(read(&root, "notes.txt"), "the user's notes\n");
     assert_eq!(git(&root, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
 }
 

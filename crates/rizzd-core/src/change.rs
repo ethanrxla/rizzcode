@@ -35,6 +35,9 @@ pub enum ChangeError {
     NotApproved,
     #[error("this change was already applied")]
     AlreadyApplied,
+    /// The change drafter could not draft a proposal (R-234).
+    #[error("the change could not be drafted: {0}")]
+    Draft(String),
 }
 
 /// One line of the spec version log.

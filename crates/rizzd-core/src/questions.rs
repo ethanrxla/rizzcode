@@ -46,18 +46,27 @@ pub struct QuestionCard {
     /// Choices the user can pick by index: the question's options, or the
     /// fleshed-out option labels.
     pub options: Vec<String>,
+    /// Why the card is shown again, after an invalid response (R-121, R-128).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "response", rename_all = "snake_case")]
 pub enum UserResponse {
-    Answer { text: String },
-    Pick { index: usize },
+    Answer {
+        text: String,
+    },
+    Pick {
+        index: usize,
+    },
     Rephrase,
     FleshOut,
     LetAiDecide,
     Confirm,
     Reject,
+    /// Leave the question unanswered for now (R-230).
+    Skip,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +81,10 @@ pub enum Answer {
         question_id: String,
         pick: String,
         reason: String,
+    },
+    /// The user skipped the question; nothing was decided (R-230).
+    Skipped {
+        question_id: String,
     },
 }
 
@@ -134,6 +147,7 @@ impl QuestionBroker for InteractiveBroker {
             text: question.text.clone(),
             kind: CardKind::Original,
             options: question.options.clone(),
+            notice: None,
         };
         let mut card = original();
         let mut shown = 0;
@@ -179,11 +193,14 @@ impl QuestionBroker for InteractiveBroker {
                     CardKind::ConfirmAiPick { .. } => card = original(),
                     _ => return Err(QuestionError::UnexpectedResponse("reject".into())),
                 },
+                // Skipping (R-230): scaffold, implemented after the r4 lock.
+                UserResponse::Skip => return Err(QuestionError::UnexpectedResponse("skip".into())),
             }
         };
         let text = match &answer {
             Answer::Given { text, .. } => text.clone(),
             Answer::Decided { pick, .. } => pick.clone(),
+            Answer::Skipped { .. } => "(skipped)".to_owned(),
         };
         self.events.emit(RunEvent::Answered { id: question.id.clone(), answer: text });
         Ok(answer)

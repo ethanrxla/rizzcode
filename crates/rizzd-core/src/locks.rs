@@ -224,3 +224,43 @@ pub fn project_files(root: &Path) -> io::Result<Vec<String>> {
     files.sort();
     Ok(files)
 }
+
+/// Where the user's approvals live, relative to the project root (R-250).
+pub const APPROVED_PATH: &str = ".rizzcode/approved.json";
+
+/// The paths the user approved for one spec revision (R-250).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ApprovedPaths {
+    #[serde(rename = "specRevision")]
+    pub spec_revision: u32,
+    pub paths: Vec<String>,
+}
+
+impl ApprovedPaths {
+    /// Read `.rizzcode/approved.json`; `None` when it does not exist.
+    pub fn load(root: &Path) -> Result<Option<Self>, LocksError> {
+        let _ = root;
+        todo!("R-250: scaffold, implemented after the r4 lock")
+    }
+}
+
+/// The text to put back after an agent broke a lock (R-252).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reverted {
+    pub text: String,
+    /// True when the whole old text came back and the agent's edits were not kept.
+    pub whole_file: bool,
+}
+
+/// Put back the old locked blocks in `new`, keeping the agent's other edits,
+/// or the whole old text when the markers differ (R-252).
+pub fn revert_locked(old: &str, new: &str) -> Reverted {
+    let _ = (old, new);
+    todo!("R-252: scaffold, implemented after the r4 lock")
+}
+
+/// The line of each lock marker with no unlock marker after it (R-255).
+pub fn unclosed_locks(text: &str) -> Vec<usize> {
+    let _ = text;
+    todo!("R-255: scaffold, implemented after the r4 lock")
+}

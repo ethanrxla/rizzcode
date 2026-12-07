@@ -14,6 +14,8 @@
 pub mod agent;
 pub mod change;
 pub mod checkpoint;
+pub mod comments;
+pub mod deviation;
 pub mod events;
 pub mod gates;
 pub mod guard;
@@ -25,6 +27,8 @@ pub mod memory;
 pub mod mode;
 pub mod model;
 pub mod paths;
+pub mod pending;
+pub mod permissions;
 pub mod progress;
 pub mod project;
 pub mod questions;
