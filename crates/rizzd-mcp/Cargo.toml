@@ -1,0 +1,24 @@
+[package]
+name = "rizzd-mcp"
+description = "rizzd and the Model Context Protocol: rizzd's own MCP server for outside agents, and the client for MCP servers in .rizzcode/mcp.json"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+rizzd-core.workspace = true
+rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest", "reqwest"] }
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true

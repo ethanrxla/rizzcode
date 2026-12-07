@@ -1,0 +1,578 @@
+{
+  "specRevision": 3,
+  "requirements": {
+    "R-001": [
+      "test_r001_reads_title_and_revision",
+      "test_r001_rejects_missing_revision",
+      "test_r001_rejects_non_numeric_revision"
+    ],
+    "R-002": [
+      "test_r002_missing_goal_is_none_and_missing_constraints_empty",
+      "test_r002_reads_goal_and_constraints"
+    ],
+    "R-003": [
+      "test_r003_joins_multiline_text_with_single_spaces",
+      "test_r003_reads_requirements_in_file_order"
+    ],
+    "R-004": [
+      "test_r004_reads_done_when"
+    ],
+    "R-005": [
+      "test_r005_rejects_requirement_without_shall",
+      "test_r005_shall_is_case_insensitive"
+    ],
+    "R-006": [
+      "test_r006_rejects_duplicate_ids"
+    ],
+    "R-007": [
+      "test_r007_rejects_malformed_requirement_heading"
+    ],
+    "R-008": [
+      "test_r008_ignores_other_sections_and_looks_up_by_id"
+    ],
+    "R-009": [
+      "test_r009_req_id_displays_zero_padded",
+      "test_r009_req_id_parses_and_rejects",
+      "test_r009_req_id_serializes_as_string"
+    ],
+    "R-010": [
+      "test_r010_parses_map",
+      "test_r010_rejects_a_test_mapped_twice",
+      "test_r010_rejects_invalid_json",
+      "test_r010_unmapped_requirement_has_no_tests"
+    ],
+    "R-011": [
+      "test_r011_reports_revision_mismatch"
+    ],
+    "R-012": [
+      "test_r012_reports_untested_requirements_in_spec_order"
+    ],
+    "R-013": [
+      "test_r013_reports_mapped_ids_the_spec_lacks"
+    ],
+    "R-014": [
+      "test_r014_reports_missing_goal_and_constraints"
+    ],
+    "R-015": [
+      "test_r015_ready_only_when_nothing_is_wrong"
+    ],
+    "R-016": [
+      "test_r016_coverage_counts_requirements_whose_tests_all_pass",
+      "test_r016_ratio_is_zero_for_an_empty_spec",
+      "test_r016_skipped_or_missing_tests_do_not_cover"
+    ],
+    "R-017": [
+      "test_r017_only_passed_counts_as_passing",
+      "test_r017_rejects_duplicate_results"
+    ],
+    "R-018": [
+      "test_r018_accepts_bare_testsuite_root",
+      "test_r018_parses_junit_report",
+      "test_r018_rejects_non_junit_input"
+    ],
+    "R-020": [
+      "test_r020_classifies_test_files",
+      "test_r020_test_config_wins_over_test"
+    ],
+    "R-021": [
+      "test_r021_classifies_plan_and_annotation_files"
+    ],
+    "R-022": [
+      "test_r022_classifies_other_metadata"
+    ],
+    "R-023": [
+      "test_r023_everything_else_is_source"
+    ],
+    "R-024": [
+      "test_r024_backslashes_are_path_separators"
+    ],
+    "R-030": [
+      "test_r030_read_run_tests_and_ask_are_allowed_in_every_mode"
+    ],
+    "R-031": [
+      "test_r031_plan_mode_writes_only_plan_and_test_files"
+    ],
+    "R-032": [
+      "test_r032_code_mode_allows_writes_deletes_and_exec"
+    ],
+    "R-033": [
+      "test_r033_review_mode_writes_only_annotations"
+    ],
+    "R-040": [
+      "test_r040_spec_gate_refuses_a_task_with_no_requirement"
+    ],
+    "R-041": [
+      "test_r041_spec_gate_refuses_an_unknown_requirement"
+    ],
+    "R-042": [
+      "test_r042_spec_gate_refuses_a_requirement_without_done_condition"
+    ],
+    "R-043": [
+      "test_r043_spec_gate_refuses_a_requirement_without_tests"
+    ],
+    "R-044": [
+      "test_r044_spec_gate_allows_a_ready_task",
+      "test_r044_spec_gate_refuses_when_spec_has_no_goal_or_constraint"
+    ],
+    "R-045": [
+      "test_r045_red_gate_refuses_source_edits_until_a_task_test_fails"
+    ],
+    "R-046": [
+      "test_r046_red_gate_never_blocks_non_source_files"
+    ],
+    "R-047": [
+      "test_r047_green_gate_done_when_task_and_earlier_tests_pass"
+    ],
+    "R-048": [
+      "test_r048_green_gate_lists_failing_and_missing_tests"
+    ],
+    "R-049": [
+      "test_r049_refusals_explain_themselves"
+    ],
+    "R-050": [
+      "test_r050_gate_stack_applies_mode_then_guard_then_red"
+    ],
+    "R-051": [
+      "test_r051_lock_round_trips_through_json",
+      "test_r051_snapshot_hashes_test_and_test_config_files_only",
+      "test_r051_snapshot_skips_the_lock_itself"
+    ],
+    "R-052": [
+      "test_r052_verify_reports_modified_deleted_and_added_files"
+    ],
+    "R-053": [
+      "test_r053_guard_refuses_changing_or_deleting_a_locked_test"
+    ],
+    "R-054": [
+      "test_r054_an_approved_path_may_change"
+    ],
+    "R-055": [
+      "test_r055_finds_skip_markers",
+      "test_r055_new_test_file_with_a_skip_marker_is_refused"
+    ],
+    "R-056": [
+      "test_r056_guard_ignores_non_test_files"
+    ],
+    "R-060": [
+      "test_r060_a_change_needs_reason_spec_diff_and_test_diff"
+    ],
+    "R-061": [
+      "test_r061_approvals_move_the_status"
+    ],
+    "R-062": [
+      "test_r062_code_may_change_only_after_both_approvals"
+    ],
+    "R-063": [
+      "test_r063_apply_bumps_the_revision_once"
+    ],
+    "R-064": [
+      "test_r064_version_log_entry_shows_both_diffs"
+    ],
+    "R-070": [
+      "test_r070_starts_idle_and_start_moves_to_gating",
+      "test_r070_terminal_states"
+    ],
+    "R-071": [
+      "test_r071_gate_decides_refused_or_red"
+    ],
+    "R-072": [
+      "test_r072_red_moves_to_green_when_a_task_test_fails",
+      "test_r072_red_with_everything_passing_goes_to_checkpointing"
+    ],
+    "R-073": [
+      "test_r073_green_to_checkpointing_to_task_done",
+      "test_r073_unstable_checkpoints_do_not_finish_the_task"
+    ],
+    "R-074": [
+      "test_r074_a_pass_resets_the_failure_count",
+      "test_r074_stops_when_a_task_test_keeps_failing"
+    ],
+    "R-075": [
+      "test_r075_stops_at_the_step_limit"
+    ],
+    "R-076": [
+      "test_r076_cancel_stops_any_live_state"
+    ],
+    "R-077": [
+      "test_r077_questions_pause_and_resume"
+    ],
+    "R-078": [
+      "test_r078_invalid_events_leave_the_state_unchanged"
+    ],
+    "R-080": [
+      "test_r080_refuses_a_task_the_spec_gate_rejects"
+    ],
+    "R-081": [
+      "test_r081_unknown_task_is_an_error"
+    ],
+    "R-082": [
+      "test_r082_prompts_the_model_with_requirements_tests_and_tools"
+    ],
+    "R-083": [
+      "test_r083_refuses_source_edits_before_red_and_tells_the_model"
+    ],
+    "R-084": [
+      "test_r084_run_tests_is_handled_by_the_loop"
+    ],
+    "R-085": [
+      "test_r085_happy_path_ends_with_a_stable_checkpoint"
+    ],
+    "R-086": [
+      "test_r086_checkpoints_at_run_start_and_after_every_step"
+    ],
+    "R-087": [
+      "test_r087_events_trace_every_step"
+    ],
+    "R-088": [
+      "test_r088_unknown_tools_are_reported_not_run"
+    ],
+    "R-089": [
+      "test_r089_stops_when_a_test_keeps_failing"
+    ],
+    "R-090": [
+      "test_r090_stops_at_the_step_limit"
+    ],
+    "R-091": [
+      "test_r091_cancel_stops_before_the_next_step"
+    ],
+    "R-092": [
+      "test_r092_earlier_tasks_tests_must_stay_green"
+    ],
+    "R-093": [
+      "test_r093_a_reply_without_tool_calls_makes_the_loop_run_the_tests",
+      "test_r093_failing_tests_after_a_plain_reply_go_back_to_the_model"
+    ],
+    "R-094": [
+      "test_r094_review_mode_cannot_edit_source"
+    ],
+    "R-095": [
+      "test_r095_runs_the_drift_check_on_the_green_diff"
+    ],
+    "R-096": [
+      "test_r096_model_drift_checker_never_passes_silently",
+      "test_r096_model_drift_checker_parses_flags"
+    ],
+    "R-097": [
+      "test_r097_locked_tests_cannot_be_edited"
+    ],
+    "R-098": [
+      "test_r098_without_a_lock_existing_tests_are_locked_at_run_start"
+    ],
+    "R-099": [
+      "test_r099_model_errors_stop_the_run"
+    ],
+    "R-100": [
+      "test_r100_registry_has_the_file_tools",
+      "test_r100_tools_declare_their_actions"
+    ],
+    "R-101": [
+      "test_r101_paths_must_stay_inside_the_root",
+      "test_r101_symlinks_out_of_the_root_are_refused"
+    ],
+    "R-102": [
+      "test_r102_read_and_list"
+    ],
+    "R-103": [
+      "test_r103_write_creates_parents_and_reports_the_file"
+    ],
+    "R-104": [
+      "test_r104_registry_refuses_duplicate_names"
+    ],
+    "R-110": [
+      "test_r110_runs_in_the_project_root",
+      "test_r110_runs_the_command_and_reads_its_junit_report"
+    ],
+    "R-111": [
+      "test_r111_no_report_is_an_error"
+    ],
+    "R-112": [
+      "test_r112_loads_a_project",
+      "test_r112_names_the_missing_or_broken_file",
+      "test_r112_reads_config_and_lock_when_present"
+    ],
+    "R-113": [
+      "test_r113_save_tasks_persists_status",
+      "test_r113_task_list_round_trips_and_updates_status"
+    ],
+    "R-114": [
+      "test_r114_next_ready_respects_dependencies_and_order"
+    ],
+    "R-120": [
+      "test_r120_an_answer_is_returned_with_the_question_id"
+    ],
+    "R-121": [
+      "test_r121_picking_an_option_answers_with_its_text"
+    ],
+    "R-122": [
+      "test_r122_rephrase_shows_the_rephrased_question"
+    ],
+    "R-123": [
+      "test_r123_flesh_out_offers_two_or_three_options",
+      "test_r123_too_few_options_fall_back_to_the_original_card"
+    ],
+    "R-124": [
+      "test_r124_let_ai_decide_needs_a_confirm"
+    ],
+    "R-125": [
+      "test_r125_rejecting_the_ai_pick_asks_again"
+    ],
+    "R-126": [
+      "test_r126_gives_up_after_max_rounds"
+    ],
+    "R-127": [
+      "test_r127_logs_the_question_and_the_final_answer"
+    ],
+    "R-128": [
+      "test_r128_confirm_or_reject_without_an_ai_pick_is_an_error"
+    ],
+    "R-129": [
+      "test_r129_model_clarifier_reads_json_replies"
+    ],
+    "R-130": [
+      "test_r130_appends_one_json_line_per_event"
+    ],
+    "R-131": [
+      "test_r131_reads_back_in_order_and_reopening_appends"
+    ],
+    "R-132": [
+      "test_r132_creates_a_changelog_from_nothing"
+    ],
+    "R-133": [
+      "test_r133_adds_unreleased_above_the_first_release",
+      "test_r133_newest_entry_goes_first_under_unreleased"
+    ],
+    "R-134": [
+      "test_r134_only_stable_checkpoints_are_promoted"
+    ],
+    "R-135": [
+      "test_r135_appends_to_the_spec_version_log"
+    ],
+    "R-136": [
+      "test_r136_memory_notes_per_topic"
+    ],
+    "R-137": [
+      "test_r137_topic_names_cannot_escape_the_memory_folder"
+    ],
+    "R-140": [
+      "test_r140_opens_only_a_git_work_tree"
+    ],
+    "R-141": [
+      "test_r141_one_branch_per_run"
+    ],
+    "R-142": [
+      "test_r142_checkpoints_leave_head_index_and_files_alone"
+    ],
+    "R-143": [
+      "test_r143_captures_the_working_tree_and_chat_state"
+    ],
+    "R-144": [
+      "test_r144_records_metadata_and_chains_checkpoints"
+    ],
+    "R-145": [
+      "test_r145_lists_newest_first_with_metadata"
+    ],
+    "R-146": [
+      "test_r146_restore_brings_back_files_and_chat"
+    ],
+    "R-147": [
+      "test_r147_restore_last_stable_rolls_code_and_chat_back"
+    ],
+    "R-148": [
+      "test_r148_no_stable_checkpoint_changes_nothing"
+    ],
+    "R-149": [
+      "test_r149_diffs_project_files_between_checkpoints"
+    ],
+    "R-150": [
+      "test_r150_loads_from_a_file",
+      "test_r150_parses_router_json"
+    ],
+    "R-151": [
+      "test_r151_no_route_and_no_default_is_an_error",
+      "test_r151_routes_by_kind_then_default"
+    ],
+    "R-152": [
+      "test_r152_knows_which_providers_are_cloud"
+    ],
+    "R-153": [
+      "test_r153_rejects_bad_routes",
+      "test_r153_rejects_cloud_providers_without_opt_in",
+      "test_r153_rejects_secrets_in_the_file"
+    ],
+    "R-154": [
+      "test_r154_fixed_router_sends_every_kind_to_one_model",
+      "test_r154_reload_picks_up_changes_and_keeps_the_old_table_on_error"
+    ],
+    "R-155": [
+      "test_r155_builds_the_chat_completions_url"
+    ],
+    "R-156": [
+      "test_r156_no_key_means_no_authorization_header_and_no_tools_means_no_tools_field",
+      "test_r156_sends_an_openai_chat_request"
+    ],
+    "R-157": [
+      "test_r157_reads_content_and_tool_calls"
+    ],
+    "R-158": [
+      "test_r158_reads_reasoning"
+    ],
+    "R-159": [
+      "test_r159_reports_http_transport_and_format_errors"
+    ],
+    "R-160": [
+      "test_r160_answers_initialize"
+    ],
+    "R-161": [
+      "test_r161_new_session_starts_in_plan_mode"
+    ],
+    "R-162": [
+      "test_r162_set_mode_changes_the_mode_prompts_run_in"
+    ],
+    "R-163": [
+      "test_r163_streams_the_run_as_session_updates"
+    ],
+    "R-164": [
+      "test_r164_turn_ends_map_to_stop_reasons"
+    ],
+    "R-165": [
+      "test_r165_cancel_ends_the_prompt_as_cancelled"
+    ],
+    "R-166": [
+      "test_r166_unknown_sessions_are_errors"
+    ],
+    "R-167": [
+      "test_r167_unknown_methods_are_method_not_found"
+    ],
+    "R-170": [
+      "test_r170_initializes_as_a_file_system_client"
+    ],
+    "R-171": [
+      "test_r171_refuses_other_protocol_versions"
+    ],
+    "R-172": [
+      "test_r172_new_session_offers_rizzcode_as_an_mcp_server"
+    ],
+    "R-173": [
+      "test_r173_prompt_streams_updates_as_run_events_and_returns_the_stop_reason"
+    ],
+    "R-174": [
+      "test_r174_agent_writes_pass_through_the_gates"
+    ],
+    "R-175": [
+      "test_r175_agent_reads_are_confined_to_the_project"
+    ],
+    "R-176": [
+      "test_r176_permission_requests_are_answered_by_the_gates"
+    ],
+    "R-177": [
+      "test_r177_locked_tests_changed_behind_rizzds_back_are_restored"
+    ],
+    "R-180": [
+      "test_r180_handshake_names_rizzd_and_offers_tools"
+    ],
+    "R-181": [
+      "test_r181_lists_exactly_the_seven_project_tools"
+    ],
+    "R-182": [
+      "test_r182_get_spec_returns_the_current_revision"
+    ],
+    "R-183": [
+      "test_r183_update_spec_only_proposes_a_change"
+    ],
+    "R-184": [
+      "test_r184_list_tasks_returns_the_task_list"
+    ],
+    "R-185": [
+      "test_r185_run_tests_reports_counts_and_requirement_coverage"
+    ],
+    "R-186": [
+      "test_r186_checkpoint_and_log_change_reach_the_project"
+    ],
+    "R-187": [
+      "test_r187_ask_user_returns_the_answer_text"
+    ],
+    "R-188": [
+      "test_r188_service_errors_are_tool_errors"
+    ],
+    "R-189": [
+      "test_r189_bad_calls_are_errors_not_crashes"
+    ],
+    "R-190": [
+      "test_r190_parses_stdio_and_http_servers"
+    ],
+    "R-191": [
+      "test_r191_rejects_ambiguous_entries_and_bad_names"
+    ],
+    "R-192": [
+      "test_r192_load_reads_rizzcode_mcp_json_and_tolerates_absence"
+    ],
+    "R-193": [
+      "test_r193_tool_names_are_namespaced_by_server"
+    ],
+    "R-194": [
+      "test_r194_only_read_only_tools_count_as_reads"
+    ],
+    "R-195": [
+      "test_r195_hub_loads_working_servers_and_isolates_broken_ones"
+    ],
+    "R-200": [
+      "test_r200_open_needs_a_project_and_a_git_repository"
+    ],
+    "R-201": [
+      "test_r201_a_finished_task_is_marked_done_and_changelogged",
+      "test_r201_a_refused_task_changes_nothing"
+    ],
+    "R-202": [
+      "test_r202_run_ready_works_in_dependency_order_and_stops_at_the_first_miss"
+    ],
+    "R-205": [
+      "test_r205_check_reports_readiness_in_its_exit_code"
+    ],
+    "R-206": [
+      "test_r206_tests_lock_and_verify"
+    ],
+    "R-207": [
+      "test_r207_restore_returns_to_the_last_stable_checkpoint"
+    ],
+    "R-208": [
+      "test_r208_acp_and_mcp_serve_on_stdio"
+    ],
+    "R-209": [
+      "test_r209_phase1_gate_toy_project_end_to_end"
+    ],
+    "R-210": [
+      "test_r210_a_test_absent_from_the_run_is_failing",
+      "test_r210_done_requirements_match_requirement_coverage",
+      "test_r210_lists_each_requirement_in_spec_order_with_its_state",
+      "test_r210_names_the_next_ready_task"
+    ],
+    "R-211": [
+      "test_r211_status_exits_2_when_it_cannot_report",
+      "test_r211_status_marks_untested_requirements",
+      "test_r211_status_reports_each_requirement_and_the_next_task"
+    ],
+    "R-212": [
+      "test_r212_missing_file_locks_only_itself_and_bad_files_fail",
+      "test_r212_reads_patterns_and_matches_paths"
+    ],
+    "R-213": [
+      "test_r213_finds_blocks_between_comment_markers"
+    ],
+    "R-214": [
+      "test_r214_locked_blocks_must_survive_unchanged",
+      "test_r214_locked_paths_cannot_be_created_changed_or_deleted"
+    ],
+    "R-215": [
+      "test_r215_a_run_keeps_locked_paths_and_blocks",
+      "test_r215_an_invalid_lock_file_stops_the_run_before_the_model",
+      "test_r215_gate_stack_applies_the_lock_guard_after_the_mode_policy"
+    ],
+    "R-216": [
+      "test_r216_agent_writes_to_locked_paths_are_refused",
+      "test_r216_locks_broken_behind_rizzds_back_are_restored"
+    ],
+    "R-217": [
+      "test_r217_lock_unlock_and_list"
+    ]
+  }
+}

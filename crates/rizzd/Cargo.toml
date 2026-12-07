@@ -1,0 +1,34 @@
+[package]
+name = "rizzd"
+description = "rizzd: the RizzCode agent daemon. Spec- and test-gated agent loop for local models, driven from the terminal, over ACP and over MCP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "rizzd"
+path = "src/main.rs"
+
+[dependencies]
+rizzd-core.workspace = true
+rizzd-models.workspace = true
+rizzd-git.workspace = true
+rizzd-acp.workspace = true
+rizzd-mcp.workspace = true
+async-trait.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+predicates.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
