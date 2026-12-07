@@ -55,27 +55,30 @@ pub struct TaskList {
 
 impl TaskList {
     pub fn from_json(src: &str) -> Result<Self, ProjectError> {
-        let _ = src;
-        todo!("R-113")
+        serde_json::from_str(src).map_err(|e| ProjectError::Invalid { path: PathBuf::from(TASKS_PATH), message: e.to_string() })
     }
 
     pub fn to_json(&self) -> String {
-        todo!("R-113")
+        let mut s = serde_json::to_string_pretty(self).expect("a task list always serializes");
+        s.push('\n');
+        s
     }
 
     pub fn get(&self, id: &TaskId) -> Option<&Task> {
-        let _ = id;
-        todo!("R-113")
+        self.tasks.iter().find(|t| &t.id == id)
     }
 
     /// The first `Todo` task, in file order, whose dependencies are all `Done`.
     pub fn next_ready(&self) -> Option<&Task> {
-        todo!("R-114")
+        self.tasks.iter().find(|t| {
+            t.status == TaskStatus::Todo && t.depends_on.iter().all(|d| self.get(d).is_some_and(|dep| dep.status == TaskStatus::Done))
+        })
     }
 
     pub fn set_status(&mut self, id: &TaskId, status: TaskStatus) -> Result<(), ProjectError> {
-        let _ = (id, status);
-        todo!("R-113")
+        let task = self.tasks.iter_mut().find(|t| &t.id == id).ok_or_else(|| ProjectError::UnknownTask(id.clone()))?;
+        task.status = status;
+        Ok(())
     }
 }
 
@@ -131,12 +134,35 @@ impl Project {
     /// Load every file in the table above. The spec, test map and task list
     /// are required; the lock and project config are optional.
     pub fn load(root: &Path) -> Result<Self, ProjectError> {
-        let _ = root;
-        todo!("R-112")
+        let read = |rel: &str| -> Result<Option<String>, ProjectError> {
+            match std::fs::read_to_string(root.join(rel)) {
+                Ok(s) => Ok(Some(s)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        };
+        let required = |rel: &str| -> Result<String, ProjectError> { read(rel)?.ok_or_else(|| ProjectError::Missing(root.join(rel))) };
+        let invalid = |rel: &str, e: &dyn std::fmt::Display| ProjectError::Invalid { path: root.join(rel), message: e.to_string() };
+
+        let spec_text = required(SPEC_PATH)?;
+        let spec = MasterSpec::parse(&spec_text).map_err(|source| ProjectError::Spec { path: root.join(SPEC_PATH), source })?;
+        let test_map = TestMap::from_json(&required(TEST_MAP_PATH)?)
+            .map_err(|source| ProjectError::TestMap { path: root.join(TEST_MAP_PATH), source })?;
+        let tasks = serde_json::from_str::<TaskList>(&required(TASKS_PATH)?).map_err(|e| invalid(TASKS_PATH, &e))?;
+        let config = match read(PROJECT_CONFIG_PATH)? {
+            Some(s) => serde_json::from_str(&s).map_err(|e| invalid(PROJECT_CONFIG_PATH, &e))?,
+            None => ProjectConfig::default(),
+        };
+        let lock = match read(TEST_LOCK_PATH)? {
+            Some(s) => Some(TestLock::from_json(&s).map_err(|e| invalid(TEST_LOCK_PATH, &e))?),
+            None => None,
+        };
+        Ok(Project { root: root.to_path_buf(), spec_text, spec, test_map, tasks, config, lock, paths: PathPolicy::default() })
     }
 
     /// Persist `self.tasks` to `rizzcode/tasks.json`.
     pub fn save_tasks(&self) -> Result<(), ProjectError> {
-        todo!("R-113")
+        std::fs::write(self.root.join(TASKS_PATH), self.tasks.to_json())?;
+        Ok(())
     }
 }

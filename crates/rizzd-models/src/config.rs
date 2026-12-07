@@ -50,8 +50,7 @@ pub struct ProviderConfig {
 impl ProviderConfig {
     /// `anthropic` and `openai` are always cloud; others when `cloud` is set.
     pub fn is_cloud(&self) -> bool {
-        let _ = self.kind;
-        todo!("R-152")
+        matches!(self.kind, ProviderKind::Anthropic | ProviderKind::Openai) || self.cloud
     }
 }
 
@@ -85,7 +84,47 @@ impl RouterConfig {
     /// `api_key_env`), unknown route keys, routes naming undefined providers,
     /// and cloud providers without `cloud_opt_in`.
     pub fn from_json(src: &str) -> Result<Self, RouterError> {
-        let _ = src;
-        todo!("R-150..R-153")
+        let raw: serde_json::Value = serde_json::from_str(src).map_err(|e| RouterError::Invalid(e.to_string()))?;
+        if let Some(providers) = raw.get("providers").and_then(|p| p.as_object()) {
+            for (name, provider) in providers {
+                let Some(fields) = provider.as_object() else { continue };
+                if fields.keys().any(|k| k != "api_key_env" && k.to_ascii_lowercase().ends_with("key")) {
+                    return Err(RouterError::SecretInConfig(name.clone()));
+                }
+            }
+        }
+        let config: RouterConfig = serde_json::from_value(raw).map_err(|e| RouterError::Invalid(e.to_string()))?;
+        for key in config.routes.keys() {
+            if !ROUTE_KEYS.contains(&key.as_str()) {
+                return Err(RouterError::UnknownRouteKind(key.clone()));
+            }
+        }
+        for (key, route) in &config.routes {
+            if !config.providers.contains_key(&route.provider) {
+                return Err(RouterError::UnknownProvider { route: key.clone(), provider: route.provider.clone() });
+            }
+        }
+        if !config.cloud_opt_in
+            && let Some((name, _)) = config.providers.iter().find(|(_, p)| p.is_cloud())
+        {
+            return Err(RouterError::CloudNotOptedIn(name.clone()));
+        }
+        Ok(config)
+    }
+}
+
+/// The keys `routes` may use.
+pub const ROUTE_KEYS: [&str; 7] = ["classify", "embed", "plan", "code", "review", "decide", "default"];
+
+/// The `routes` key for a kind of work.
+pub fn route_key(kind: rizzd_core::model::RouteKind) -> &'static str {
+    use rizzd_core::model::RouteKind::*;
+    match kind {
+        Classify => "classify",
+        Embed => "embed",
+        Plan => "plan",
+        Code => "code",
+        Review => "review",
+        Decide => "decide",
     }
 }

@@ -76,7 +76,57 @@ impl Default for PathPolicy {
 
 impl PathPolicy {
     pub fn classify(&self, rel_path: &Path) -> PathClass {
-        let _ = rel_path;
-        todo!("R-020")
+        let path = normalize(rel_path);
+        let any = |globs: &[String]| globs.iter().any(|g| glob_match(g, &path));
+        if any(&self.test_config_globs) {
+            PathClass::TestConfig
+        } else if any(&self.test_globs) {
+            PathClass::Test
+        } else if any(&self.plan_globs) {
+            PathClass::Plan
+        } else if any(&self.annotation_globs) {
+            PathClass::Annotation
+        } else if any(&self.other_globs) {
+            PathClass::Other
+        } else {
+            PathClass::Source
+        }
+    }
+}
+
+/// `rel_path` as `/`-separated text with no leading `./`.
+pub fn normalize(rel_path: &Path) -> String {
+    let s = rel_path.to_string_lossy().replace('\\', "/");
+    let mut s = s.as_str();
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest;
+    }
+    s.trim_start_matches('/').to_owned()
+}
+
+/// Match a `/`-separated path against a glob: `**` is any number of whole
+/// segments (including none), `*` any run of characters within a segment.
+pub fn glob_match(glob: &str, path: &str) -> bool {
+    let g: Vec<&str> = glob.split('/').collect();
+    let p: Vec<&str> = path.split('/').collect();
+    match_segments(&g, &p)
+}
+
+fn match_segments(g: &[&str], p: &[&str]) -> bool {
+    match g.split_first() {
+        None => p.is_empty(),
+        Some((&"**", rest)) => (0..=p.len()).any(|i| match_segments(rest, &p[i..])),
+        Some((seg, rest)) => match p.split_first() {
+            Some((first, prest)) => match_segment(seg.as_bytes(), first.as_bytes()) && match_segments(rest, prest),
+            None => false,
+        },
+    }
+}
+
+fn match_segment(g: &[u8], s: &[u8]) -> bool {
+    match g.split_first() {
+        None => s.is_empty(),
+        Some((b'*', rest)) => (0..=s.len()).any(|i| match_segment(rest, &s[i..])),
+        Some((c, rest)) => s.split_first().is_some_and(|(d, srest)| c == d && match_segment(rest, srest)),
     }
 }

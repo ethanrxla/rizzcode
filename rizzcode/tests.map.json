@@ -1,5 +1,5 @@
 {
-  "specRevision": 1,
+  "specRevision": 3,
   "requirements": {
     "R-001": [
       "test_r001_reads_title_and_revision",
@@ -539,6 +539,40 @@
     ],
     "R-209": [
       "test_r209_phase1_gate_toy_project_end_to_end"
+    ],
+    "R-210": [
+      "test_r210_a_test_absent_from_the_run_is_failing",
+      "test_r210_done_requirements_match_requirement_coverage",
+      "test_r210_lists_each_requirement_in_spec_order_with_its_state",
+      "test_r210_names_the_next_ready_task"
+    ],
+    "R-211": [
+      "test_r211_status_exits_2_when_it_cannot_report",
+      "test_r211_status_marks_untested_requirements",
+      "test_r211_status_reports_each_requirement_and_the_next_task"
+    ],
+    "R-212": [
+      "test_r212_missing_file_locks_only_itself_and_bad_files_fail",
+      "test_r212_reads_patterns_and_matches_paths"
+    ],
+    "R-213": [
+      "test_r213_finds_blocks_between_comment_markers"
+    ],
+    "R-214": [
+      "test_r214_locked_blocks_must_survive_unchanged",
+      "test_r214_locked_paths_cannot_be_created_changed_or_deleted"
+    ],
+    "R-215": [
+      "test_r215_a_run_keeps_locked_paths_and_blocks",
+      "test_r215_an_invalid_lock_file_stops_the_run_before_the_model",
+      "test_r215_gate_stack_applies_the_lock_guard_after_the_mode_policy"
+    ],
+    "R-216": [
+      "test_r216_agent_writes_to_locked_paths_are_refused",
+      "test_r216_locks_broken_behind_rizzds_back_are_restored"
+    ],
+    "R-217": [
+      "test_r217_lock_unlock_and_list"
     ]
   }
 }

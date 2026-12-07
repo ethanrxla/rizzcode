@@ -1,4 +1,4 @@
-//! rizzd as an ACP client driving an outside agent: R-170..R-177.
+//! rizzd as an ACP client driving an outside agent: R-170..R-177, and code locks under it: R-216.
 //! The outside agent here is a scripted peer speaking raw JSON-RPC.
 
 mod support;
@@ -8,6 +8,7 @@ use rizzd_acp::client::{ClientConfig, ExternalAgent};
 use rizzd_core::events::{EventSink, RunEvent};
 use rizzd_core::gates::{GateStack, RedGate, Refusal};
 use rizzd_core::guard::{TestGuard, TestLock};
+use rizzd_core::locks::{CodeLocks, LockGuard};
 use rizzd_core::mode::{Mode, ModePolicy};
 use rizzd_core::paths::PathPolicy;
 use serde_json::{Value, json};
@@ -43,6 +44,7 @@ fn gates(root: &Path) -> Arc<Mutex<GateStack>> {
         root: root.to_path_buf(),
         mode: Mode::Code,
         mode_policy: ModePolicy::default(),
+        locks: LockGuard::default(),
         guard: TestGuard::new(lock, paths.clone()),
         red: RedGate::new(vec!["test_r001_counts_words".into()], paths),
     }))
@@ -398,4 +400,94 @@ async fn test_r177_locked_tests_changed_behind_rizzds_back_are_restored() {
     f.peer.respond(&prompt["id"], json!({"stopReason": "end_turn"})).await;
     handle.await.unwrap().unwrap();
     assert_eq!(std::fs::read_to_string(root.join(TEST_FILE)).unwrap(), TEST_TEXT);
+}
+
+const LOCKS_JSON: &str = "{\"paths\": [\"vendor/\"]}\n";
+const VENDOR: &str = "def helper():\n    return 1\n";
+
+/// `app.py` with a locked block on lines 2-4. The markers are built from
+/// strings so that this file holds no marker line.
+fn app_text(rate: &str, tail: &str) -> String {
+    format!("import os\n# rizzcode:{}\nRATE = {rate}\n# rizzcode:{}\n{tail}\n", "lock", "unlock")
+}
+
+/// A connected session whose project has `vendor/` locked and a locked block in `app.py`.
+async fn locked_session() -> Fixture {
+    let mut f = connected().await;
+    let root = f.dir.path().to_path_buf();
+    std::fs::create_dir_all(root.join("vendor")).unwrap();
+    std::fs::create_dir_all(root.join(".rizzcode")).unwrap();
+    std::fs::write(root.join("vendor/lib.py"), VENDOR).unwrap();
+    std::fs::write(root.join("app.py"), app_text("3", "x = 1")).unwrap();
+    std::fs::write(root.join("free.py"), "y = 1\n").unwrap();
+    std::fs::write(root.join(".rizzcode/locks.json"), LOCKS_JSON).unwrap();
+    f.gates.lock().await.locks = LockGuard::new(CodeLocks::load(&root).unwrap());
+    session(&mut f).await;
+    f
+}
+
+fn locked_refusal(path: &str, lines: Option<(usize, usize)>) -> RunEvent {
+    RunEvent::GateRefused { call_id: None, refusal: Refusal::Locked { path: PathBuf::from(path), lines } }
+}
+
+#[tokio::test]
+async fn test_r216_agent_writes_to_locked_paths_are_refused() {
+    let mut f = locked_session().await;
+    let handle = start_prompt(&f, "go");
+    let prompt = f.peer.expect_method("session/prompt").await;
+    let root = f.dir.path().to_path_buf();
+
+    let r = f
+        .peer
+        .request(200, "fs/write_text_file", json!({"sessionId": "s-9", "path": abs(&root, "vendor/lib.py"), "content": "broken\n"}))
+        .await;
+    let message = r["error"]["message"].as_str().unwrap_or_else(|| panic!("expected an error: {r}"));
+    assert!(message.contains("vendor/lib.py") && message.contains("locked"), "{message}");
+    assert_eq!(std::fs::read_to_string(root.join("vendor/lib.py")).unwrap(), VENDOR);
+
+    f.peer.respond(&prompt["id"], json!({"stopReason": "end_turn"})).await;
+    handle.await.unwrap().unwrap();
+    assert!(drain(&mut f.events).contains(&locked_refusal("vendor/lib.py", None)));
+}
+
+#[tokio::test]
+async fn test_r216_locks_broken_behind_rizzds_back_are_restored() {
+    let mut f = locked_session().await;
+    let root = f.dir.path().to_path_buf();
+    let handle = start_prompt(&f, "go");
+    let prompt = f.peer.expect_method("session/prompt").await;
+
+    // The agent edits with its own tools, not fs/.
+    std::fs::write(root.join("vendor/lib.py"), "broken\n").unwrap();
+    std::fs::write(root.join("vendor/new.py"), "new\n").unwrap();
+    std::fs::write(root.join("app.py"), app_text("0", "x = 1")).unwrap();
+    std::fs::write(root.join("free.py"), "y = 2\n").unwrap();
+    std::fs::write(root.join(".rizzcode/locks.json"), "{\"paths\": []}\n").unwrap();
+    f.peer.respond(&prompt["id"], json!({"stopReason": "end_turn"})).await;
+    assert_eq!(handle.await.unwrap().unwrap(), "end_turn");
+
+    assert_eq!(std::fs::read_to_string(root.join("vendor/lib.py")).unwrap(), VENDOR);
+    assert!(!root.join("vendor/new.py").exists());
+    assert_eq!(std::fs::read_to_string(root.join("app.py")).unwrap(), app_text("3", "x = 1"));
+    assert_eq!(std::fs::read_to_string(root.join(".rizzcode/locks.json")).unwrap(), LOCKS_JSON);
+    assert_eq!(std::fs::read_to_string(root.join("free.py")).unwrap(), "y = 2\n");
+    let events = drain(&mut f.events);
+    for expected in [
+        locked_refusal("vendor/lib.py", None),
+        locked_refusal("vendor/new.py", None),
+        locked_refusal(".rizzcode/locks.json", None),
+        locked_refusal("app.py", Some((2, 4))),
+    ] {
+        assert!(events.contains(&expected), "missing {expected:?} in {events:?}");
+    }
+
+    // An edit outside the block is the agent's to keep.
+    let handle = start_prompt(&f, "again");
+    let prompt = f.peer.expect_method("session/prompt").await;
+    std::fs::write(root.join("app.py"), app_text("3", "x = 2")).unwrap();
+    f.peer.respond(&prompt["id"], json!({"stopReason": "end_turn"})).await;
+    handle.await.unwrap().unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("app.py")).unwrap(), app_text("3", "x = 2"));
+    let events = drain(&mut f.events);
+    assert!(!events.iter().any(|e| matches!(e, RunEvent::GateRefused { .. })), "{events:?}");
 }

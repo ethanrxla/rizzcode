@@ -51,7 +51,21 @@ impl VersionLogEntry {
     /// A `## r<from> -> r<to>: <reason>` heading, then a `diff` fenced block
     /// for the spec and one for the tests.
     pub fn to_markdown(&self) -> String {
-        todo!("R-064")
+        let block = |diff: &str| {
+            let mut d = diff.to_owned();
+            if !d.ends_with('\n') {
+                d.push('\n');
+            }
+            format!("```diff\n{d}```\n")
+        };
+        format!(
+            "## r{} -> r{}: {}\n\nSpec:\n\n{}\nTests:\n\n{}",
+            self.from_revision,
+            self.to_revision,
+            self.reason.trim(),
+            block(&self.spec_diff),
+            block(&self.test_diff)
+        )
     }
 }
 
@@ -63,8 +77,16 @@ pub struct ChangeFlow {
 
 impl ChangeFlow {
     pub fn propose(proposal: ChangeProposal) -> Result<Self, ChangeError> {
-        let _ = proposal;
-        todo!("R-060")
+        if proposal.reason.trim().is_empty() {
+            return Err(ChangeError::MissingReason);
+        }
+        if proposal.spec_diff.trim().is_empty() {
+            return Err(ChangeError::MissingSpecDiff);
+        }
+        if proposal.test_diff.trim().is_empty() {
+            return Err(ChangeError::MissingTestDiff);
+        }
+        Ok(Self { proposal, status: ChangeStatus::AwaitingApproval })
     }
 
     pub fn proposal(&self) -> &ChangeProposal {
@@ -72,26 +94,44 @@ impl ChangeFlow {
     }
 
     pub fn status(&self) -> ChangeStatus {
-        todo!("R-061")
+        self.status
     }
 
     pub fn approve_spec(&mut self) {
-        todo!("R-061")
+        self.status = match self.status {
+            ChangeStatus::AwaitingApproval => ChangeStatus::SpecApproved,
+            ChangeStatus::TestsApproved => ChangeStatus::Approved,
+            other => other,
+        };
     }
 
     pub fn approve_tests(&mut self) {
-        todo!("R-061")
+        self.status = match self.status {
+            ChangeStatus::AwaitingApproval => ChangeStatus::TestsApproved,
+            ChangeStatus::SpecApproved => ChangeStatus::Approved,
+            other => other,
+        };
     }
 
     /// True only once both diffs are approved.
     pub fn may_change_code(&self) -> bool {
-        let _ = self.status;
-        todo!("R-062")
+        matches!(self.status, ChangeStatus::Approved | ChangeStatus::Applied)
     }
 
     /// Bump the revision by one and return the version log entry.
     pub fn apply(&mut self, current_revision: u32) -> Result<VersionLogEntry, ChangeError> {
-        let _ = current_revision;
-        todo!("R-063")
+        match self.status {
+            ChangeStatus::Applied => return Err(ChangeError::AlreadyApplied),
+            ChangeStatus::Approved => {}
+            _ => return Err(ChangeError::NotApproved),
+        }
+        self.status = ChangeStatus::Applied;
+        Ok(VersionLogEntry {
+            from_revision: current_revision,
+            to_revision: current_revision + 1,
+            reason: self.proposal.reason.trim().to_owned(),
+            spec_diff: self.proposal.spec_diff.clone(),
+            test_diff: self.proposal.test_diff.clone(),
+        })
     }
 }

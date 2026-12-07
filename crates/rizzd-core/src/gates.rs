@@ -3,13 +3,15 @@
 
 use crate::guard::{EditKind, TestGuard};
 use crate::ids::{ReqId, TestName};
+use crate::locks::LockGuard;
 use crate::mode::{Action, Mode, ModePolicy};
-use crate::paths::PathPolicy;
+use crate::paths::{PathClass, PathPolicy};
 use crate::project::Task;
-use crate::results::TestResults;
+use crate::results::{TestOutcome, TestResults};
 use crate::spec::MasterSpec;
 use crate::testmap::TestMap;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -74,12 +76,50 @@ pub enum Refusal {
     },
     /// A spec or test change that has not been approved.
     ChangeNotApproved,
+    /// A path the user locked, or a locked block (its first and last lines).
+    Locked {
+        path: PathBuf,
+        lines: Option<(usize, usize)>,
+    },
 }
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = f;
-        todo!("R-049")
+        match self {
+            Refusal::SpecNotReady => {
+                f.write_str("The master spec is not ready: it needs a goal and at least one constraint before any code is written.")
+            }
+            Refusal::NoRequirement => f.write_str("This task names no requirement, so there is nothing to build or test against."),
+            Refusal::UnknownRequirement { id } => write!(f, "This task names {id}, which the master spec does not define."),
+            Refusal::NoDoneCondition { id } => write!(f, "{id} has no `Done when:` condition, so nobody can tell when it is done."),
+            Refusal::NoTests { id } => write!(f, "{id} has no tests in rizzcode/tests.map.json; write and map a failing test first."),
+            Refusal::NoRedTest => f.write_str(
+                "Refused: no source edits until one of this task's tests has been seen failing. \
+                 Run the tests (or write a failing test) first.",
+            ),
+            Refusal::ModeForbids { mode, action } => write!(f, "{} mode does not allow this: {action}.", mode.id()),
+            Refusal::TestProtected { path } => write!(
+                f,
+                "{} is a locked test file. Tests are not edited to get green; propose a spec and test change instead.",
+                path.display()
+            ),
+            Refusal::SkipMarker { path, marker } => {
+                write!(f, "{} would add `{marker}`, which skips or narrows tests. Tests may not be skipped.", path.display())
+            }
+            Refusal::OutsideRoot { path } => write!(f, "{} is outside the project root.", path.display()),
+            Refusal::ChangeNotApproved => f.write_str("This spec or test change has not been approved by the user."),
+            Refusal::Locked { path, lines: None } => write!(
+                f,
+                "{} is locked by the user: agents may not create, change or delete it. Ask the user to unlock it if it must change.",
+                path.display()
+            ),
+            Refusal::Locked { path, lines: Some((first, last)) } => write!(
+                f,
+                "{} lines {first}-{last} are a block the user locked: keep those lines exactly as they are (moving the whole block is fine). \
+                 Ask the user to unlock it if it must change.",
+                path.display()
+            ),
+        }
     }
 }
 
@@ -88,8 +128,24 @@ pub struct SpecGate;
 
 impl SpecGate {
     pub fn check(task: &Task, spec: &MasterSpec, map: &TestMap) -> GateDecision {
-        let _ = (task, spec, map);
-        todo!("R-040..R-044")
+        if spec.goal.as_deref().is_none_or(|g| g.trim().is_empty()) || spec.constraints.is_empty() {
+            return GateDecision::refuse(Refusal::SpecNotReady);
+        }
+        if task.requirements.is_empty() {
+            return GateDecision::refuse(Refusal::NoRequirement);
+        }
+        for &id in &task.requirements {
+            let Some(req) = spec.requirement(id) else {
+                return GateDecision::refuse(Refusal::UnknownRequirement { id });
+            };
+            if req.done_when.as_deref().is_none_or(|d| d.trim().is_empty()) {
+                return GateDecision::refuse(Refusal::NoDoneCondition { id });
+            }
+            if map.tests_for(id).is_empty() {
+                return GateDecision::refuse(Refusal::NoTests { id });
+            }
+        }
+        GateDecision::Allow
     }
 }
 
@@ -110,18 +166,26 @@ impl RedGate {
     /// Feed a test run. Once any task test is `Failed`, red stays observed
     /// for the rest of the run.
     pub fn observe(&mut self, results: &TestResults) {
-        let _ = (results, &self.task_tests);
-        todo!("R-045")
+        if self.task_tests.iter().any(|t| matches!(results.outcome(t), Some(TestOutcome::Failed { .. }))) {
+            self.red_observed = true;
+        }
     }
 
     pub fn is_red_observed(&self) -> bool {
-        todo!("R-045")
+        self.red_observed
+    }
+
+    pub fn task_tests(&self) -> &[TestName] {
+        &self.task_tests
     }
 
     /// Decide a write or delete of `rel_path`.
     pub fn check_write(&self, rel_path: &Path) -> GateDecision {
-        let _ = (rel_path, &self.paths, self.red_observed);
-        todo!("R-045..R-046")
+        if self.paths.classify(rel_path) == PathClass::Source && !self.red_observed {
+            GateDecision::refuse(Refusal::NoRedTest)
+        } else {
+            GateDecision::Allow
+        }
     }
 }
 
@@ -142,17 +206,28 @@ pub struct GreenGate;
 
 impl GreenGate {
     pub fn evaluate(task_tests: &[TestName], earlier_tests: &[TestName], results: &TestResults) -> StepVerdict {
-        let _ = (task_tests, earlier_tests, results);
-        todo!("R-047..R-048")
+        let all: BTreeSet<&TestName> = task_tests.iter().chain(earlier_tests).collect();
+        let mut failing = Vec::new();
+        let mut missing = Vec::new();
+        for t in all {
+            match results.outcome(t) {
+                Some(TestOutcome::Passed) => {}
+                Some(_) => failing.push(t.clone()),
+                None => missing.push(t.clone()),
+            }
+        }
+        if failing.is_empty() && missing.is_empty() { StepVerdict::Done } else { StepVerdict::NotDone { failing, missing } }
     }
 }
 
 /// The gates every planned action passes through, in order: mode policy,
-/// then for writes and deletes the test guard, then the red gate.
+/// then for writes and deletes the lock guard and the test guard, then the
+/// red gate.
 pub struct GateStack {
     pub root: PathBuf,
     pub mode: Mode,
     pub mode_policy: ModePolicy,
+    pub locks: LockGuard,
     pub guard: TestGuard,
     pub red: RedGate,
 }
@@ -160,7 +235,43 @@ pub struct GateStack {
 impl GateStack {
     /// `content` is the new file text for a write, when known.
     pub fn check(&self, action: &Action, content: Option<&str>) -> GateDecision {
-        let _ = (action, content, EditKind::Modify);
-        todo!("R-050")
+        let path = match action {
+            Action::Read { path } | Action::Write { path } | Action::Delete { path } => Some(path),
+            _ => None,
+        };
+        if let Some(path) = path
+            && !is_inside_root(path)
+        {
+            return GateDecision::refuse(Refusal::OutsideRoot { path: path.clone() });
+        }
+        let decision = self.mode_policy.check(self.mode, action);
+        if !decision.is_allowed() {
+            return decision;
+        }
+        let (path, kind) = match action {
+            Action::Write { path } => (path, if self.root.join(path).exists() { EditKind::Modify } else { EditKind::Create }),
+            Action::Delete { path } => (path, EditKind::Delete),
+            _ => return GateDecision::Allow,
+        };
+        let old = std::fs::read_to_string(self.root.join(path)).ok();
+        let decision = self.locks.check_edit(path, kind, old.as_deref(), content);
+        if !decision.is_allowed() {
+            return decision;
+        }
+        let decision = self.guard.check_edit(path, kind, content);
+        if !decision.is_allowed() {
+            return decision;
+        }
+        self.red.check_write(path)
     }
+}
+
+/// True for a relative path with no `..`, root or drive component.
+pub fn is_inside_root(rel_path: &Path) -> bool {
+    use std::path::Component;
+    let text = rel_path.to_string_lossy();
+    if text.starts_with('/') || text.starts_with('\\') || text.as_bytes().get(1) == Some(&b':') {
+        return false;
+    }
+    rel_path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) && !text.split(['/', '\\']).any(|seg| seg == "..")
 }

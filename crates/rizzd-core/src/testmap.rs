@@ -29,18 +29,25 @@ pub enum TestMapError {
 
 impl TestMap {
     pub fn from_json(src: &str) -> Result<Self, TestMapError> {
-        let _ = src;
-        todo!("R-010")
+        let map: TestMap = serde_json::from_str(src).map_err(|e| TestMapError::Invalid(e.to_string()))?;
+        let mut owner: BTreeMap<&TestName, ReqId> = BTreeMap::new();
+        for (id, tests) in &map.requirements {
+            for t in tests {
+                if let Some(first) = owner.insert(t, *id) {
+                    return Err(TestMapError::TestMappedTwice { test: t.clone(), first, second: *id });
+                }
+            }
+        }
+        Ok(map)
     }
 
     /// Tests mapped to `id`; empty when none.
     pub fn tests_for(&self, id: ReqId) -> &[TestName] {
-        let _ = id;
-        todo!("R-010")
+        self.requirements.get(&id).map(Vec::as_slice).unwrap_or(&[])
     }
 
     pub fn all_tests(&self) -> BTreeSet<TestName> {
-        todo!("R-010")
+        self.requirements.values().flatten().cloned().collect()
     }
 }
 
@@ -60,13 +67,23 @@ pub struct SpecReport {
 impl SpecReport {
     /// True when nothing above is wrong.
     pub fn is_ready(&self) -> bool {
-        todo!("R-015")
+        self.revision_mismatch.is_none()
+            && self.untested.is_empty()
+            && self.unknown.is_empty()
+            && !self.missing_goal
+            && !self.missing_constraints
     }
 }
 
 pub fn spec_check(spec: &MasterSpec, map: &TestMap) -> SpecReport {
-    let _ = (spec, map);
-    todo!("R-011..R-015")
+    let defined: BTreeSet<ReqId> = spec.requirements.iter().map(|r| r.id).collect();
+    SpecReport {
+        revision_mismatch: (spec.revision != map.spec_revision).then_some((spec.revision, map.spec_revision)),
+        untested: spec.requirements.iter().map(|r| r.id).filter(|id| map.tests_for(*id).is_empty()).collect(),
+        unknown: map.requirements.keys().filter(|id| !defined.contains(id)).copied().collect(),
+        missing_goal: spec.goal.as_deref().is_none_or(|g| g.trim().is_empty()),
+        missing_constraints: spec.constraints.is_empty(),
+    }
 }
 
 /// Coverage counted by requirement, not by line.
@@ -81,11 +98,20 @@ pub struct Coverage {
 impl Coverage {
     /// `covered / (covered + uncovered)`; 0.0 when the spec has no requirements.
     pub fn ratio(&self) -> f64 {
-        todo!("R-016")
+        let total = self.covered.len() + self.uncovered.len();
+        if total == 0 { 0.0 } else { self.covered.len() as f64 / total as f64 }
     }
 }
 
 pub fn requirement_coverage(spec: &MasterSpec, map: &TestMap, results: &TestResults) -> Coverage {
-    let _ = (spec, map, results);
-    todo!("R-016")
+    let mut c = Coverage::default();
+    for r in &spec.requirements {
+        let tests = map.tests_for(r.id);
+        if !tests.is_empty() && tests.iter().all(|t| results.passed(t)) {
+            c.covered.push(r.id);
+        } else {
+            c.uncovered.push(r.id);
+        }
+    }
+    c
 }

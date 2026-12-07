@@ -47,13 +47,41 @@ pub enum McpConfigError {
 
 impl McpConfig {
     pub fn from_json(src: &str) -> Result<Self, McpConfigError> {
-        let _ = src;
-        todo!("R-190..R-191")
+        let invalid = |e: String| McpConfigError::Invalid(e);
+        let raw: serde_json::Value = serde_json::from_str(src).map_err(|e| invalid(e.to_string()))?;
+        let top = raw.as_object().ok_or_else(|| invalid("the top level is not an object".into()))?;
+        let mut servers = BTreeMap::new();
+        let Some(entries) = top.get("mcpServers") else {
+            return Ok(Self { servers });
+        };
+        let entries = entries.as_object().ok_or_else(|| invalid("\"mcpServers\" is not an object".into()))?;
+        for (name, entry) in entries {
+            if !valid_name(name) {
+                return Err(McpConfigError::BadName(name.clone()));
+            }
+            let fields = entry.as_object().ok_or_else(|| invalid(format!("server {name:?} is not an object")))?;
+            // Untagged parsing would quietly take a `command` and ignore a `url`.
+            if fields.contains_key("command") == fields.contains_key("url") {
+                return Err(McpConfigError::Ambiguous(name.clone()));
+            }
+            let parsed: ServerEntry = serde_json::from_value(entry.clone()).map_err(|e| invalid(format!("server {name:?}: {e}")))?;
+            servers.insert(name.clone(), parsed);
+        }
+        Ok(Self { servers })
     }
 
     /// `<root>/.rizzcode/mcp.json`; a missing file is an empty config.
     pub fn load(root: &Path) -> Result<Self, McpConfigError> {
-        let _ = root;
-        todo!("R-192")
+        let path = root.join(".rizzcode").join("mcp.json");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Self::from_json(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(McpConfigError::Io(format!("{}: {e}", path.display()))),
+        }
     }
+}
+
+/// ASCII letters, digits, '-' and '_', non-empty, and no "__".
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !name.contains("__")
 }

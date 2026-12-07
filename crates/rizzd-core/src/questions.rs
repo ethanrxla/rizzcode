@@ -127,8 +127,66 @@ impl InteractiveBroker {
 #[async_trait]
 impl QuestionBroker for InteractiveBroker {
     async fn ask(&self, question: Question) -> Result<Answer, QuestionError> {
-        let _ = question;
-        todo!("R-120..R-127")
+        use crate::events::RunEvent;
+        self.events.emit(RunEvent::Question { id: question.id.clone(), text: question.text.clone() });
+        let original = || QuestionCard {
+            question_id: question.id.clone(),
+            text: question.text.clone(),
+            kind: CardKind::Original,
+            options: question.options.clone(),
+        };
+        let mut card = original();
+        let mut shown = 0;
+        let answer = loop {
+            if shown >= self.max_rounds {
+                return Err(QuestionError::TooManyRounds(self.max_rounds));
+            }
+            shown += 1;
+            match self.channel.present(card.clone()).await? {
+                UserResponse::Answer { text } => break Answer::Given { question_id: question.id.clone(), text },
+                UserResponse::Pick { index } => {
+                    let text = card.options.get(index).cloned().ok_or(QuestionError::BadPick { index, len: card.options.len() })?;
+                    break Answer::Given { question_id: question.id.clone(), text };
+                }
+                UserResponse::Rephrase => {
+                    let text = self.clarifier.rephrase(&question).await?;
+                    card = QuestionCard { text, kind: CardKind::Rephrased, ..original() };
+                }
+                UserResponse::FleshOut => {
+                    let mut options = self.clarifier.flesh_out(&question).await?;
+                    options.truncate(3);
+                    card = if options.len() < 2 {
+                        original()
+                    } else {
+                        QuestionCard {
+                            options: options.iter().map(|o| o.label.clone()).collect(),
+                            kind: CardKind::FleshedOut { options },
+                            ..original()
+                        }
+                    };
+                }
+                UserResponse::LetAiDecide => {
+                    let pick = self.clarifier.decide(&question).await?;
+                    card = QuestionCard { options: vec![], kind: CardKind::ConfirmAiPick { pick }, ..original() };
+                }
+                UserResponse::Confirm => match &card.kind {
+                    CardKind::ConfirmAiPick { pick } => {
+                        break Answer::Decided { question_id: question.id.clone(), pick: pick.pick.clone(), reason: pick.reason.clone() };
+                    }
+                    _ => return Err(QuestionError::UnexpectedResponse("confirm".into())),
+                },
+                UserResponse::Reject => match &card.kind {
+                    CardKind::ConfirmAiPick { .. } => card = original(),
+                    _ => return Err(QuestionError::UnexpectedResponse("reject".into())),
+                },
+            }
+        };
+        let text = match &answer {
+            Answer::Given { text, .. } => text.clone(),
+            Answer::Decided { pick, .. } => pick.clone(),
+        };
+        self.events.emit(RunEvent::Answered { id: question.id.clone(), answer: text });
+        Ok(answer)
     }
 }
 
@@ -143,15 +201,72 @@ pub struct ModelClarifier {
 #[async_trait]
 impl Clarifier for ModelClarifier {
     async fn rephrase(&self, question: &Question) -> Result<String, QuestionError> {
-        let _ = (question, &self.router);
-        todo!("R-129")
+        #[derive(Deserialize)]
+        struct Reply {
+            text: String,
+        }
+        let reply: Reply = self
+            .ask_json(
+                question,
+                "Rephrase the question so it is easier to answer. Keep its meaning. Reply with only JSON: {\"text\": \"...\"}",
+            )
+            .await?;
+        Ok(reply.text)
     }
     async fn flesh_out(&self, question: &Question) -> Result<Vec<FleshOption>, QuestionError> {
-        let _ = question;
-        todo!("R-129")
+        #[derive(Deserialize)]
+        struct Reply {
+            options: Vec<FleshOption>,
+        }
+        let reply: Reply = self
+            .ask_json(
+                question,
+                "Offer two or three concrete answers to the question, each with its tradeoffs. \
+                 Reply with only JSON: {\"options\": [{\"label\": \"...\", \"tradeoffs\": \"...\"}]}",
+            )
+            .await?;
+        Ok(reply.options)
     }
     async fn decide(&self, question: &Question) -> Result<AiPick, QuestionError> {
-        let _ = question;
-        todo!("R-129")
+        self.ask_json(
+            question,
+            "Pick the best answer to the question and say why in one sentence. Reply with only JSON: {\"pick\": \"...\", \"reason\": \"...\"}",
+        )
+        .await
+    }
+}
+
+impl ModelClarifier {
+    async fn ask_json<T: serde::de::DeserializeOwned>(&self, question: &Question, instruction: &str) -> Result<T, QuestionError> {
+        use crate::model::{ChatMessage, ChatRequest, RouteKind};
+        let (route, provider) = self.router.select(RouteKind::Plan).map_err(|e| QuestionError::Clarifier(e.to_string()))?;
+        let mut prompt = format!("Question: {}", question.text);
+        if let Some(context) = question.context.as_deref().filter(|c| !c.trim().is_empty()) {
+            prompt.push_str(&format!("\nContext: {context}"));
+        }
+        if !question.options.is_empty() {
+            prompt.push_str(&format!("\nSuggested answers: {}", question.options.join("; ")));
+        }
+        let request = ChatRequest {
+            model: route.model,
+            messages: vec![ChatMessage::system(instruction), ChatMessage::user(prompt)],
+            tools: vec![],
+            temperature: None,
+        };
+        let response = provider.complete(request).await.map_err(|e| QuestionError::Clarifier(e.to_string()))?;
+        serde_json::from_str(strip_fence(&response.content))
+            .map_err(|e| QuestionError::Clarifier(format!("the reply was not the JSON asked for ({e})")))
+    }
+}
+
+/// The text inside a ```json fence, if the model wrapped its reply in one.
+pub(crate) fn strip_fence(text: &str) -> &str {
+    let t = text.trim();
+    match t.strip_prefix("```") {
+        Some(rest) => {
+            let rest = rest.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+            rest.strip_suffix("```").unwrap_or(rest).trim()
+        }
+        None => t,
     }
 }

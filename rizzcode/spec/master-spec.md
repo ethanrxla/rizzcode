@@ -1,5 +1,5 @@
 # rizzd master spec
-Revision: 1
+Revision: 3
 
 ## Goal
 rizzd is the RizzCode agent daemon, Phase 1 of RizzCode: a Rust daemon with no UI that takes a project's master spec and locked unit test suite and builds the code task by task, red then green, behind a spec gate, a red gate, a green gate, a test guard and a mode policy, writing a git checkpoint after every step, a structured run log and a changelog entry for every finished task. It is driven from the terminal and from editors over ACP, drives outside agents (Hermes, Claude Code, Codex) as an ACP client under the same gates, and serves its project to them over MCP. Phase 1 is done when rizzd builds a small Python CLI from a written spec and test suite with every gate enforced and a stable checkpoint after each task.
@@ -13,8 +13,9 @@ rizzd is the RizzCode agent daemon, Phase 1 of RizzCode: a Rust daemon with no U
 - Checkpoints live on per-run git branches and never move HEAD, the index or the user's branch.
 - No code is written before a requirement and a failing test exist for it; the spec and the tests change only together, through the change flow, with a human approving both.
 - The tests under `crates/*/tests/**`, this spec and `rizzcode/tests.map.json` are locked by hash; agents never edit them to get green.
+- Files, folders and blocks of code that the user locks (`.rizzcode/locks.json` and `rizzcode:lock` comment markers) are never changed by an agent, in any mode.
 - Phase 1 has no UI: rizzd is driven from the terminal, over ACP and over MCP.
-- License: Apache-2.0; every dependency must be compatible.
+- License: AGPL-3.0-only; every dependency must be compatible with it, and code taken from other projects keeps its own license files and copyright notices.
 - The end-to-end tests need `git` and Python 3 with pytest (`RIZZD_TEST_PYTHON`).
 
 ## Requirements
@@ -184,7 +185,7 @@ The system shall give every refusal a display text that names what was refused: 
 Done when: the texts contain "R-003", "R-002", "R-009", "failing test", "rizzcode/tests/test_wc.py", "@pytest.mark.skip", "plan" and "../x" for the corresponding refusals.
 
 ### R-050 Gate stack order
-When the gate stack checks a planned action, it shall apply the mode policy first, then for a write the test guard, then the red gate, and shall return the first refusal, or allow the action when none refuses.
+When the gate stack checks a planned action, it shall apply the mode policy first, then for a write the lock guard (R-215) and the test guard, then the red gate, and shall return the first refusal, or allow the action when none refuses.
 Done when: in Review mode a write to the locked `rizzcode/tests/test_wc.py` is refused with `ModeForbids`; in Code mode it is refused with `TestProtected`, a write to `wc.py` is refused with `NoRedTest`, a read of `wc.py` and a new `rizzcode/tests/test_new.py` are allowed, and after a task test fails the write to `wc.py` is allowed.
 
 ### R-051 Test lock snapshot
@@ -733,15 +734,58 @@ Done when: an `initialize` sent to `rizzd acp` is answered with agentInfo.name "
 When the daemon runs the ready tasks of the toy wordcount project (spec r1 with R-001 and R-002, locked tests, tasks T-001 then T-002), the system shall finish both tasks red then green, each on a stable checkpoint, with every gate enforced, without touching the tests or the user's branch, and record the work in the task list, the changelog and one run log per task.
 Done when: both tasks end `TaskDone` with stable checkpoints whose tests are `(1, 2)` and `(2, 2)`; the premature `write_file` (w0) got the `NoRedTest` text; `wc.py` is the finished code, the test file is unchanged and the lock verifies clean; HEAD is `main` with 1 commit; there are exactly two `rizzcode/checkpoints/*` branches, each stable checkpoint is on one and holds that task's `wc.py`; all tasks are done; the Unreleased section has a line for R-001 and for R-002, each starting "- 2026-12-05 " and naming its checkpoint's first 7 characters; there are two `.jsonl` logs.
 
+### R-210 Progress report
+When the system builds a progress report from a spec, its test map, a test run and the task list, it shall list every requirement in spec order with its ID, title and state: `Done` when tests are mapped to it and every one passed, `Failing` with its mapped tests that did not pass (failed, skipped or absent from the run), in map order, when tests are mapped to it and any did not pass, and `Untested` when no test is mapped to it;
+it shall count the done requirements and all requirements, and name the next ready task as `TaskList::next_ready` picks it, or none.
+Done when: for a spec ordered R-002, R-001, R-003, with R-001 mapped to `test_r001_a` and `test_r001_b` and R-002 to `test_r002_a`, a run where `test_r001_a` and `test_r002_a` passed and `test_r001_b` was skipped lists R-002 `Done`, R-001 `Failing` [`test_r001_b`] and R-003 `Untested`, in that order with their titles, 1 of 3 done, and the done requirements equal requirement coverage's covered list; with `test_r001_b` absent from the run R-001 is still `Failing` [`test_r001_b`]; with it passing, 2 of 3 are done; with T-001 done and T-002 (depending on T-001) todo the next task is T-002, and with both done it is none.
+
+### R-211 The status command
+When the user runs `rizzd --project <dir> status`, the system shall run the project's tests once and print the progress report: one line per requirement in spec order, `✓ R-<n> <title>` when done, `✗ R-<n> <title> (failing: <tests, joined with ", ">)` when failing and `? R-<n> <title> (no test)` when untested, then `spec r<N>: <done>/<total> requirements done`, then `next: <task ID> <task title>` or `next: none`;
+it shall change no file in the project, and shall exit 0 when every requirement is done, 1 otherwise, and 2, with an error on stderr, when the project cannot be loaded or its tests cannot be run.
+Done when: on the toy project as created it prints "✗ R-001 Count words (failing: test_r001_counts_words)", "✗ R-002 Count lines (failing: test_r002_counts_lines)", "spec r1: 0/2 requirements done" and "next: T-001 Count words" and exits 1; with the words code and T-001 done it prints "✓ R-001 Count words", "spec r1: 1/2 requirements done" and "next: T-002 Count lines" and exits 1; with the finished code and both tasks done it prints "spec r1: 2/2 requirements done" and "next: none" and exits 0; with R-003 it prints "? R-003 Count bytes (no test)" and exits 1; `git status --porcelain` reads the same before and after every run; an empty directory exits 2 with non-empty stderr, and a project whose test command is a program that does not exist exits 2 with an error naming that program.
+
+### R-212 Lock file
+When the system reads `.rizzcode/locks.json`, shaped `{"paths": [<patterns>]}`, it shall keep each pattern with `\` read as `/`, and shall treat a root-relative path as locked when a pattern ending in `/` names a folder the path lies under, when it matches a pattern as a glob (`**` any number of whole segments, `*` any run of characters within a segment), or when it is `.rizzcode/locks.json` itself;
+a missing lock file shall lock only `.rizzcode/locks.json`, and if the JSON is invalid or `paths` is not a list of strings it shall fail with `LocksError::Invalid`.
+Done when: with `["vendor/", "src/billing.rs", "**/*.lock", "legacy\\old.py"]`, the paths `vendor/a/b.rs`, `src/billing.rs`, `Cargo.lock`, `sub/x.lock`, `legacy/old.py`, `legacy\old.py` and `.rizzcode/locks.json` are locked and `vendored/a.rs`, `src/billing.rs.bak` and `src/main.rs` are not; the patterns read back as `vendor/`, `src/billing.rs`, `**/*.lock` and `legacy/old.py`; a project with no lock file locks `.rizzcode/locks.json` and not `wc.py`; `{"paths": "vendor"}` and `not json` fail with `Invalid`; the locks round-trip through JSON.
+
+### R-213 Locked blocks
+The system shall find the locked blocks in a file's text: a block starts at a marker line `rizzcode:lock` and ends at the next marker line `rizzcode:unlock`, both included, or at the last line when none follows, where a marker line is, after leading whitespace, a comment opener (`//`, `#`, `--`, `;`, `%`, `/*` or `<!--`), optional spaces and the marker word, followed by nothing or by a space and any text;
+an unlock marker outside a block and a lock marker inside one shall start or end nothing, and each block shall have its first and last line numbers, counted from 1, and its text: its lines joined with `\n`, with `\r\n` read as `\n`.
+Done when: a 10-line text with `# rizzcode:lock billing rules` on line 2, `# rizzcode:unlock` on line 4, `x = "# rizzcode:lock"` on line 5, `// rizzcode:locked` on line 6, a stray `/* rizzcode:unlock */` on line 7 and `<!-- rizzcode:lock -->` on line 9 gives blocks (2, 4) and (9, 10) with the text of those lines; the same text with `\r\n` line endings gives the same blocks and texts; text with no marker gives none.
+
+### R-214 Lock guard
+If an edit would create, modify or delete a path that the lock file locks, then the lock guard shall refuse it with `Refusal::Locked` naming the path, with no lines;
+if an edit would delete a file that holds locked blocks, or modify it so that its locked blocks do not all appear, unchanged and in the same order, among the locked blocks of the new text, then the lock guard shall refuse it with `Refusal::Locked` naming the path and the first and last lines of the first block that does not survive; it shall allow every other edit,
+and the refusal's display text shall name the path and, for a block, its lines as `lines <first>-<last>`.
+Done when: with `vendor/` locked, creating `vendor/new.rs`, modifying `vendor/a.rs` and deleting it are each refused with `Locked { path, lines: None }`; for `app.py` with a block on lines 3-5, changing a line outside it, moving it below new code, adding a second locked block and changing only line endings are allowed, while changing a line inside it, deleting its unlock marker line and deleting `app.py` are each refused with `Locked { path: "app.py", lines: Some((3, 5)) }`; creating and modifying `free.py` are allowed; the texts of the two refusals contain "vendor/a.rs" and "locked", and "app.py" and "lines 3-5".
+
+### R-215 Locks in the gate stack and the agent loop
+When the gate stack checks a write or a delete, it shall apply the lock guard after the mode policy and before the test guard, reading the file's current text, if any, from disk as the text before the edit;
+when the agent loop starts a run it shall load `.rizzcode/locks.json` into its gate stack, and if that file is invalid the run shall fail before any model call with an error naming the file.
+Done when: in Review mode a write to a locked path is refused with `ModeForbids`; in Code mode, with `rizzcode/tests/` locked, a write to the locked test is refused with `Locked`, not `TestProtected`; after a task test fails, a write that changes the locked block in `app.py` is refused with `Locked` and one that keeps it is allowed; on the toy project with `count_lines` in a locked block of `wc.py` and `README.md` locked, a T-001 run whose model writes `README.md` (r1), writes the words code without the block (w1), then writes it with the block kept (w2), ends `TaskDone` with `wc.py` still holding the block, r1's reply naming `README.md` and w1's naming `lines`; with `not json` in the lock file the run fails with an error containing `locks.json` and the model is never asked.
+
+### R-216 Locks and outside agents
+When an outside agent writes through `fs/write_text_file`, the ACP client shall check the write with the lock guard like every other write,
+and when the agent's turn ends it shall restore every file that the lock file locked or that held locked blocks when the session started and that changed in a way the lock guard would refuse, remove every file created under a locked path, and emit `GateRefused { call_id: None, refusal: Locked {..} }` for each, still returning the agent's stop reason.
+Done when: with `vendor/` locked and `app.py` holding a block on lines 2-4, an `fs/write_text_file` to `vendor/lib.py` gets an error and leaves the file as it was; after a turn in which the agent, with its own tools, edits `vendor/lib.py`, creates `vendor/new.py`, edits line 3 of `app.py`, edits `free.py` and rewrites `.rizzcode/locks.json`, the turn returns "end_turn", `vendor/lib.py`, `app.py` and the lock file are back as they were, `vendor/new.py` is gone, `free.py` keeps the edit, and the events hold `Locked` refusals for `vendor/lib.py`, `vendor/new.py`, `.rizzcode/locks.json` and `app.py` with lines (2, 4); after a turn that edits `app.py` only outside its block, the edit stays and no refusal is emitted.
+
+### R-217 The lock commands
+When the user runs `rizzd lock <path>...`, the system shall add each path, with `\` read as `/`, to the patterns in `.rizzcode/locks.json`, creating the file when it is missing and keeping the patterns sorted without duplicates, print `locked <path>` for each and exit 0;
+when the user runs `rizzd unlock <path>...`, it shall remove each listed pattern and print `unlocked <path>`, or print `not locked: <path>` for a pattern that is not in the file and then exit 1, and otherwise exit 0;
+when the user runs `rizzd locks`, it shall print `path <pattern>` for each pattern, then `block <file>:<first>-<last>` for each locked block of each file in the project, files in ascending order, skipping what the test lock snapshot skips, and exit 0;
+and each command shall print an error to stderr and exit 2 when the lock file is invalid.
+Done when: on the toy project, `lock vendor/ src\billing.rs` exits 0 and the lock file's `paths` read ["src/billing.rs", "vendor/"], and `lock vendor/` again leaves them so; with a locked block on lines 1-3 of `wc.py`, `locks` prints exactly "path src/billing.rs", "path vendor/" and "block wc.py:1-3"; `unlock vendor/` exits 0 leaving ["src/billing.rs"]; `unlock nothing/` exits 1 printing "not locked: nothing/"; with `not json` in the lock file, `locks` exits 2 with non-empty stderr.
+
 ## Design notes
 Crates, each owning one part; every crate but `xtask` depends on `rizzd-core`, which depends on none of them:
-- `rizzd-core`: spec, test map, results, path classes, mode policy, gates (spec, red, green, gate stack), test guard and lock, change flow, run state machine, agent loop, built-in file tools, question broker, run log, changelog and memory, and every trait the others implement.
+- `rizzd-core`: spec, test map, results, path classes, mode policy, gates (spec, red, green, gate stack), test guard and lock, change flow, run state machine, agent loop, built-in file tools, question broker, run log, changelog and memory, progress report, code locks (lock file, locked blocks and the lock guard), and every trait the others implement.
 - `rizzd-models`: `router.json`, `TableRouter` and `FixedRouter` (`Router`), and `OpenAiCompatProvider` (`ModelProvider`) over reqwest.
 - `rizzd-git`: `GitCheckpointer` (`Checkpointer`) on `rizzcode/checkpoints/<run>` branches (gix or git2 is the implementer's choice).
 - `rizzd-acp`: rizzd as an ACP agent over a `SessionHost`, and `ExternalAgent`, rizzd as an ACP client driving Hermes, Claude Code or Codex under a shared `GateStack`; both built on the `agent-client-protocol` crate.
 - `rizzd-mcp`: rizzd's MCP server over `ProjectServices`, and `McpHub`, which turns the servers in `.rizzcode/mcp.json` into `Tool`s; both built on `rmcp`.
 - `rizzd`: the `Daemon` wiring (real router or a fixed provider, git checkpointer, command test runner, interactive broker, MCP hub) and the `rizzd` CLI.
-- `xtask`: `cargo xtask lock` and `cargo xtask verify [--cargo-list]`, human-owned.
+- `xtask`: `cargo xtask lock`, `cargo xtask verify [--cargo-list]` and `cargo xtask junit <path>`, which runs the workspace's tests and writes their results as a JUnit report, so that rizzd can report on its own repository; human-owned.
 Traits in `rizzd-core`, one job each: `ModelProvider`, `Router`, `Tool`, `TestRunner`, `Checkpointer`, `QuestionBroker`, `UserChannel`, `Clarifier`, `DriftChecker`, `MemoryStore`, `Retriever` (Phase 3; no implementation yet), `SessionHost` and `ProjectServices`. Default implementations in core: `CommandTestRunner`, `InteractiveBroker`, `ModelClarifier`, `ModelDriftChecker`, `FileMemoryStore`. `RunEvent` and `EventSink` carry progress to the run log, the ACP agent and the CLI.
 The API docs promise these behaviors, which no test checks yet: the default path globs also include `**/vitest.config.*`, `**/*.test.js` and `**/*.spec.ts`; the lock snapshot also skips `.git/`; the red gate (and the gate stack's guard step) also apply to deletes; `SKIP_MARKERS` is `#[ignore`, `@pytest.mark.skip`, `@pytest.mark.xfail`, `pytest.skip(`, `@unittest.skip`, `@unittest.expectedFailure`, `it.skip(`, `describe.skip(`, `test.skip(`, `xit(`, `xdescribe(`, `.only(`, `t.Skip(`;
 the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`, `max_steps` 40, `max_consecutive_failures` 3; `InteractiveBroker::max_rounds` defaults to 8; `ModelClarifier` uses the Plan route and `ModelDriftChecker` the Review route; `spec_check` lists unknown IDs ascending; the ACP agent shows `Question` events as `agent_message_chunk`; the ACP client maps `move` to Write and `search`, `fetch` and `think` to Read, and a `failed` `tool_call_update` to `ToolResult { ok: false }` with the update's text joined as output; `ExternalAgent::spawn`, `Daemon::host()` and `rizzd run [--task T-001]` (exit 0 all done, 1 refused or stopped) exist but are untested; `RouterConfig::from_json` checks in the order invalid JSON, secrets, route keys, providers, cloud opt-in; the changelog summary is the task's title.
@@ -770,6 +814,8 @@ the default `.rizzcode/project.json` is `python -m pytest -q --junitxml={junit}`
 | R-180..R-189 | rizzd's MCP server (rizzd-mcp::server) |
 | R-190..R-195 | outside MCP servers (rizzd-mcp::config, rizzd-mcp::hub) |
 | R-200..R-209 | the daemon and the command line (rizzd) |
+| R-210..R-211 | progress report and the status command (rizzd-core::progress, rizzd) |
+| R-212..R-217 | code locks (rizzd-core::locks, rizzd-core::gates, rizzd-acp::client, rizzd) |
 
 ## Test lock
 These paths are locked by SHA-256 in `rizzcode/tests.lock.json`: every file under `crates/*/tests/**` (tests and their support files), this spec (`rizzcode/spec/master-spec.md`) and `rizzcode/tests.map.json`; `rizzcode/tests.lock.json` itself is owned by humans.
@@ -797,3 +843,11 @@ These are interpretation choices made while writing the tests. Each needs a huma
 16. The ACP client restores locked tests that an outside agent changed with its own tools only when the turn ends, and still returns the agent's stop reason (R-177); during the turn the agent may already have run code against the edited tests.
 17. Permission requests that rizzd allows get `allow_once`, never `allow_always`, even for reads (R-176), so the agent asks again every time.
 18. MCP `ask_user` returns only the answer text; for an AI-decided answer the reason is dropped (R-187).
+19. `rizzd status` runs the whole test suite every time rather than reading the last run's results, and a mapped test missing from the run counts as not passing (R-210, R-211).
+20. The progress report takes task status from `tasks.json` as written: a task marked done whose requirement now fails still counts as done for picking the next task (R-210).
+21. Locks bind agents, not the user: rizzd never sees the user's own edits, and `rizzd unlock` cannot tell the user from an outside agent that runs it with its own shell during a turn; rizzd only restores the lock file when that turn ends (R-216, R-217).
+22. An agent may add new locked blocks without approval; only existing blocks are protected (R-214).
+23. A lock marker with no unlock marker after it locks the rest of the file (R-213).
+24. A file restored at the end of an outside agent's turn is restored whole, so the agent's allowed edits elsewhere in that file during the turn are lost too (R-216).
+25. Locks apply in every mode and to every path, the spec and the tests included; a locked spec or test file cannot change even through an approved change (R-214, R-215).
+26. Block markers are recognized only on comment lines, so a marker inside a string or in prose (such as this spec) locks nothing (R-213).
