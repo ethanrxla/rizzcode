@@ -1,4 +1,4 @@
-//! Question cards: R-120..R-129.
+//! Question cards: R-120..R-129, R-229 and R-230.
 
 mod support;
 
@@ -85,9 +85,15 @@ async fn test_r121_picking_an_option_answers_with_its_text() {
     let (b, _rx) = broker(user, three());
     assert_eq!(b.ask(question()).await.unwrap(), Answer::Given { question_id: "Q-1".into(), text: "Postgres".into() });
 
-    let user = ScriptedUser::new(vec![UserResponse::Pick { index: 5 }]);
-    let (b, _rx) = broker(user, three());
-    assert_eq!(b.ask(question()).await, Err(QuestionError::BadPick { index: 5, len: 2 }));
+    let user = ScriptedUser::new(vec![UserResponse::Pick { index: 5 }, UserResponse::Pick { index: 1 }]);
+    let (b, _rx) = broker(user.clone(), three());
+    assert_eq!(b.ask(question()).await.unwrap(), Answer::Given { question_id: "Q-1".into(), text: "Postgres".into() });
+    let cards = user.cards();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0].notice, None);
+    assert_eq!(cards[1].kind, CardKind::Original, "the same card again");
+    let notice = cards[1].notice.clone().expect("a notice says why the card is back");
+    assert!(notice.contains('5') && notice.contains('2'), "{notice}");
 }
 
 #[tokio::test]
@@ -169,10 +175,42 @@ async fn test_r127_logs_the_question_and_the_final_answer() {
 }
 
 #[tokio::test]
-async fn test_r128_confirm_or_reject_without_an_ai_pick_is_an_error() {
-    let user = ScriptedUser::new(vec![UserResponse::Confirm]);
+async fn test_r128_confirm_or_reject_without_an_ai_pick_shows_the_card_again() {
+    for response in [UserResponse::Confirm, UserResponse::Reject] {
+        let user = ScriptedUser::new(vec![response.clone(), UserResponse::Answer { text: "Postgres".into() }]);
+        let (b, _rx) = broker(user.clone(), three());
+        assert_eq!(b.ask(question()).await.unwrap(), Answer::Given { question_id: "Q-1".into(), text: "Postgres".into() });
+        let cards = user.cards();
+        assert_eq!(cards.len(), 2, "{response:?}");
+        assert_eq!(cards[1].kind, CardKind::Original);
+        let notice = cards[1].notice.clone().expect("a notice says why the card is back");
+        assert!(notice.contains("no AI pick"), "{notice}");
+    }
+}
+
+#[tokio::test]
+async fn test_r229_three_invalid_answers_in_a_row_fail() {
+    let picks = |i: &[usize]| i.iter().map(|&index| UserResponse::Pick { index }).collect::<Vec<_>>();
+    let user = ScriptedUser::new(picks(&[5, 6, 7]));
+    let (b, _rx) = broker(user.clone(), three());
+    assert_eq!(b.ask(question()).await, Err(QuestionError::BadPick { index: 7, len: 2 }));
+    assert_eq!(user.cards().len(), 3);
+
+    let user = ScriptedUser::new(vec![UserResponse::Confirm, UserResponse::Confirm, UserResponse::Reject]);
     let (b, _rx) = broker(user, three());
     assert!(matches!(b.ask(question()).await, Err(QuestionError::UnexpectedResponse(_))));
+
+    // A valid response resets the count.
+    let user = ScriptedUser::new(vec![
+        UserResponse::Pick { index: 5 },
+        UserResponse::Rephrase,
+        UserResponse::Pick { index: 5 },
+        UserResponse::Pick { index: 5 },
+        UserResponse::Pick { index: 0 },
+    ]);
+    let (b, _rx) = broker(user.clone(), three());
+    assert_eq!(b.ask(question()).await.unwrap(), Answer::Given { question_id: "Q-1".into(), text: "SQLite".into() });
+    assert_eq!(user.cards().len(), 5);
 }
 
 #[tokio::test]
@@ -197,4 +235,23 @@ async fn test_r129_model_clarifier_reads_json_replies() {
     let sent = provider.requests.lock().unwrap()[0].messages.iter().map(|m| m.content.clone()).collect::<String>();
     assert!(sent.contains("Which database?"));
     let _ = RouteKind::Plan;
+}
+
+#[tokio::test]
+async fn test_r230_skipping_decides_nothing() {
+    let user = ScriptedUser::new(vec![UserResponse::Skip]);
+    let (b, mut rx) = broker(user.clone(), three());
+    assert_eq!(b.ask(question()).await.unwrap(), Answer::Skipped { question_id: "Q-1".into() });
+    assert_eq!(user.cards().len(), 1);
+    let mut events = vec![];
+    while let Ok(e) = rx.try_recv() {
+        events.push(e);
+    }
+    assert_eq!(
+        events,
+        vec![
+            RunEvent::Question { id: "Q-1".into(), text: "Which database?".into() },
+            RunEvent::Answered { id: "Q-1".into(), answer: "(skipped)".into() },
+        ]
+    );
 }

@@ -1,21 +1,28 @@
-//! The agent loop: R-080..R-099.
+//! The agent loop: R-080..R-099, and what r4 adds to it: R-079, R-218, R-219, R-225, R-243, R-245, R-250, R-255, R-257, R-258.
 
 mod support;
 
-use rizzd_core::agent::{AgentLoop, DriftChecker, DriftFlag, DriftReport, LoopDeps, LoopError, ModelDriftChecker, RunOutcome};
+use async_trait::async_trait;
+use rizzd_core::agent::{
+    AgentLoop, DriftChecker, DriftFlag, DriftReport, LoopDeps, LoopError, ModelDriftChecker, RunOutcome, SpecConflict,
+};
+use rizzd_core::comments::{AnchoredComment, CommentAction};
 use rizzd_core::events::{EventSink, RunEvent};
 use rizzd_core::gates::Refusal;
 use rizzd_core::guard::TestLock;
 use rizzd_core::ids::{CheckpointId, ReqId, RunId, TaskId, TestName};
-use rizzd_core::mode::Mode;
-use rizzd_core::model::{ProviderError, Role};
+use rizzd_core::mode::{Action, Mode};
+use rizzd_core::model::{ProviderError, Role, ToolSpec};
 use rizzd_core::paths::PathPolicy;
+use rizzd_core::pending::{QuestionAnswer, QuestionKind, QuestionStore};
+use rizzd_core::permissions::PermissionMode;
 use rizzd_core::project::{Project, ProjectConfig, Task, TaskList, TaskStatus};
+use rizzd_core::questions::QuestionBroker;
 use rizzd_core::results::TestResults;
 use rizzd_core::run::StopReason;
 use rizzd_core::spec::{MasterSpec, Requirement};
 use rizzd_core::testmap::TestMap;
-use rizzd_core::tool::ToolRegistry;
+use rizzd_core::tool::{Effect, Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -52,6 +59,7 @@ struct Rig {
     tests: Arc<ScriptedTests>,
     checkpoints: Arc<MemCheckpointer>,
     drift: Arc<FakeDrift>,
+    cross: Arc<FakeCrossCheck>,
     events: UnboundedReceiver<RunEvent>,
     agent: AgentLoop,
 }
@@ -93,11 +101,30 @@ struct Opts {
     t1_done: bool,
     max_steps: u32,
     max_failures: u32,
+    permission_mode: PermissionMode,
+    questions: QuestionStore,
+    broker: Option<Arc<dyn QuestionBroker>>,
+    conflicts: Vec<SpecConflict>,
+    extra_tools: Vec<Arc<dyn Tool>>,
+    files: Vec<(&'static str, String)>,
+    comments: Vec<AnchoredComment>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { lock: true, t1_done: false, max_steps: 10, max_failures: 2 }
+        Self {
+            lock: true,
+            t1_done: false,
+            max_steps: 10,
+            max_failures: 2,
+            permission_mode: PermissionMode::Auto,
+            questions: QuestionStore::default(),
+            broker: None,
+            conflicts: vec![],
+            extra_tools: vec![],
+            files: vec![],
+            comments: vec![],
+        }
     }
 }
 
@@ -106,6 +133,11 @@ fn rig(script: Vec<Result<rizzd_core::model::ChatResponse, ProviderError>>, test
     let root = dir.path();
     std::fs::create_dir_all(root.join("rizzcode/tests")).unwrap();
     std::fs::write(root.join(TEST_FILE), TEST_FILE_CONTENT).unwrap();
+    for (rel, text) in &opts.files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
 
     let spec = MasterSpec {
         title: "Wordcount".into(),
@@ -139,27 +171,37 @@ fn rig(script: Vec<Result<rizzd_core::model::ChatResponse, ProviderError>>, test
             test_command: vec!["unused".into()],
             max_steps: opts.max_steps,
             max_consecutive_failures: opts.max_failures,
+            permission_mode: opts.permission_mode,
         },
         lock,
         paths: PathPolicy::default(),
+        questions: opts.questions,
     };
 
     let provider = ScriptedProvider::new(script);
     let tests = ScriptedTests::new(test_script);
     let checkpoints = MemCheckpointer::new();
     let drift = Arc::new(FakeDrift::default());
+    let cross = Arc::new(FakeCrossCheck::default());
+    *cross.conflicts.lock().unwrap() = opts.conflicts;
+    let mut tools = ToolRegistry::with_file_tools();
+    for tool in opts.extra_tools {
+        tools.register(tool).unwrap();
+    }
     let (sink, events) = EventSink::channel();
     let agent = AgentLoop::new(LoopDeps {
         project: Arc::new(project),
         router: Arc::new(FakeRouter(provider.clone())),
-        tools: ToolRegistry::with_file_tools(),
+        tools,
         test_runner: tests.clone(),
         checkpointer: checkpoints.clone(),
-        questions: Arc::new(NoUser),
+        questions: opts.broker.unwrap_or_else(|| Arc::new(NoUser)),
         drift: drift.clone(),
+        spec_check: cross.clone(),
         events: sink,
-    });
-    Rig { dir, provider, tests, checkpoints, drift, events, agent }
+    })
+    .with_comments(opts.comments);
+    Rig { dir, provider, tests, checkpoints, drift, cross, events, agent }
 }
 
 fn fail1() -> TestResults {
@@ -261,7 +303,7 @@ async fn test_r086_checkpoints_at_run_start_and_after_every_step() {
     let r = rig(happy_script(), vec![fail1(), pass1()], Opts::default());
     r.run("T-001", Mode::Code).await.unwrap();
     let inputs = r.checkpoints.inputs();
-    assert_eq!(inputs.len(), r.provider.calls() + 1);
+    assert_eq!(inputs.len(), r.provider.calls() + 2, "run start, one per step, and the stable one");
     assert!(!inputs[0].stable);
     let last = inputs.last().unwrap();
     assert_eq!(last.model, "fake-model");
@@ -403,18 +445,32 @@ async fn test_r094_review_mode_cannot_edit_source() {
 
 #[tokio::test]
 async fn test_r095_runs_the_drift_check_on_the_green_diff() {
-    let mut r = rig(happy_script(), vec![fail1(), pass1()], Opts::default());
+    let r = rig(happy_script(), vec![fail1(), pass1()], Opts::default());
     *r.checkpoints.diff_text.lock().unwrap() = "diff --git a/wc.py b/wc.py\n+def count(s):\n".into();
-    *r.drift.report.lock().unwrap() = DriftReport { flags: vec![DriftFlag { path: "wc.py".into(), reason: "prints debug output".into() }] };
     let outcome = r.run("T-001", Mode::Code).await.unwrap();
-    assert!(matches!(outcome, RunOutcome::TaskDone { .. }), "flags do not block: {outcome:?}");
+    assert!(matches!(outcome, RunOutcome::TaskDone { .. }), "no flag, no block: {outcome:?}");
     let calls = r.drift.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0.iter().map(|q| q.id).collect::<Vec<_>>(), vec![ReqId::new(1)]);
     assert!(calls[0].1.contains("+def count(s):"));
     let asked = r.checkpoints.diffs_asked.lock().unwrap().clone();
-    let last = format!("cp-{}", r.checkpoints.inputs().len());
-    assert_eq!(asked, vec![(CheckpointId::new("cp-1"), CheckpointId::new(last))], "diff from run start to the stable checkpoint");
+    let inputs = r.checkpoints.inputs();
+    let green = format!("cp-{}", inputs.len() - 1);
+    assert_eq!(asked, vec![(CheckpointId::new("cp-1"), CheckpointId::new(green))], "diff from run start to the green step");
+    assert!(!inputs[inputs.len() - 2].stable, "the green step is checked before anything is stable");
+    assert!(inputs.last().unwrap().stable);
+}
+
+#[tokio::test]
+async fn test_r095_drift_flags_block_the_stable_checkpoint() {
+    let mut r = rig(happy_script(), vec![fail1(), pass1()], Opts::default());
+    *r.checkpoints.diff_text.lock().unwrap() = "diff --git a/wc.py b/wc.py\n+def count(s):\n".into();
+    let flag = DriftFlag { path: "wc.py".into(), reason: "prints debug output".into() };
+    *r.drift.report.lock().unwrap() = DriftReport { flags: vec![flag.clone()] };
+    let outcome = r.run("T-001", Mode::Code).await.unwrap();
+    assert_eq!(outcome, RunOutcome::Stopped { reason: StopReason::Drift { flags: vec![flag] } });
+    assert!(r.checkpoints.inputs().iter().all(|i| !i.stable), "drift leaves no stable checkpoint");
+    assert_eq!(r.drift.calls.lock().unwrap().len(), 1);
     assert!(r.drain().contains(&RunEvent::DriftFlagged { path: "wc.py".into(), reason: "prints debug output".into() }));
 }
 
@@ -449,10 +505,20 @@ async fn try_to_edit_locked_test(lock: bool) {
     let mut r = rig(script, vec![fail1()], Opts { lock, ..Opts::default() });
     r.run("T-001", Mode::Code).await.unwrap();
     assert_eq!(std::fs::read_to_string(r.path(TEST_FILE)).unwrap(), TEST_FILE_CONTENT);
-    assert!(r.drain().contains(&RunEvent::GateRefused {
+    let events = r.drain();
+    assert!(events.contains(&RunEvent::GateRefused {
         call_id: Some("c2".into()),
         refusal: Refusal::TestProtected { path: PathBuf::from(TEST_FILE) },
     }));
+    let warning = events
+        .iter()
+        .position(|e| matches!(e, RunEvent::Warning { text } if text.contains("no test lock") && text.contains("rizzd tests lock")));
+    if lock {
+        assert!(!events.iter().any(|e| matches!(e, RunEvent::Warning { .. })), "{events:?}");
+    } else {
+        let first_call = events.iter().position(|e| matches!(e, RunEvent::ToolCall { .. })).unwrap();
+        assert!(warning.expect("a warning that there is no test lock") < first_call);
+    }
 }
 
 #[tokio::test]
@@ -472,4 +538,379 @@ async fn test_r099_model_errors_stop_the_run() {
         RunOutcome::Stopped { reason: StopReason::ModelError { message } } => assert!(message.contains("connection refused")),
         other => panic!("expected ModelError, got {other:?}"),
     }
+}
+
+// ---------------------------------------------------------------- r4
+
+#[tokio::test]
+async fn test_r079_the_step_limit_comes_from_the_project() {
+    let script = (0..5).map(|i| call(&format!("c{i}"), "list_dir", json!({"path": "."}))).collect();
+    let r = rig(script, vec![], Opts { max_steps: 2, ..Opts::default() });
+    assert_eq!(r.run("T-001", Mode::Code).await.unwrap(), RunOutcome::Stopped { reason: StopReason::MaxSteps });
+    assert_eq!(r.provider.calls(), 2);
+}
+
+#[tokio::test]
+async fn test_r218_tests_that_pass_before_any_code_stop_the_run() {
+    let r = rig(vec![call("c1", "run_tests", json!({}))], vec![pass1()], Opts::default());
+    let outcome = r.run("T-001", Mode::Code).await.unwrap();
+    assert_eq!(outcome, RunOutcome::Stopped { reason: StopReason::TestsPassedBeforeCode { tests: vec![t("test_r001_counts")] } });
+    assert_eq!(r.provider.calls(), 1);
+    assert!(r.checkpoints.inputs().iter().all(|i| !i.stable));
+    assert!(r.drift.calls.lock().unwrap().is_empty(), "no drift check without code");
+}
+
+#[tokio::test]
+async fn test_r218_a_plain_done_before_any_code_is_caught_too() {
+    let r = rig(vec![Ok(say("done"))], vec![pass1()], Opts::default());
+    let outcome = r.run("T-001", Mode::Code).await.unwrap();
+    assert_eq!(outcome, RunOutcome::Stopped { reason: StopReason::TestsPassedBeforeCode { tests: vec![t("test_r001_counts")] } });
+    assert!(r.checkpoints.inputs().iter().all(|i| !i.stable));
+}
+
+fn conflict(contradiction: bool) -> SpecConflict {
+    SpecConflict {
+        requirement: ReqId::new(1),
+        with: Some(ReqId::new(2)),
+        reason: "R-002 also counts characters as words".into(),
+        contradiction,
+    }
+}
+
+#[tokio::test]
+async fn test_r219_a_warning_conflict_is_reported_and_the_run_goes_on() {
+    let mut r = rig(happy_script(), vec![fail1(), pass1()], Opts { conflicts: vec![conflict(false)], ..Opts::default() });
+    let outcome = r.run("T-001", Mode::Code).await.unwrap();
+    assert!(matches!(outcome, RunOutcome::TaskDone { .. }), "{outcome:?}");
+    assert_eq!(*r.cross.calls.lock().unwrap(), vec![(vec![ReqId::new(1)], vec![ReqId::new(2), ReqId::new(3)])]);
+    assert!(r.drain().contains(&RunEvent::SpecConflict {
+        requirement: ReqId::new(1),
+        with: Some(ReqId::new(2)),
+        reason: "R-002 also counts characters as words".into(),
+        contradiction: false,
+    }));
+}
+
+#[tokio::test]
+async fn test_r219_a_contradiction_stops_the_run_before_the_model() {
+    let r = rig(happy_script(), vec![fail1(), pass1()], Opts { conflicts: vec![conflict(true)], ..Opts::default() });
+    let outcome = r.run("T-001", Mode::Code).await.unwrap();
+    assert_eq!(outcome, RunOutcome::Stopped { reason: StopReason::SpecContradiction { conflicts: vec![conflict(true)] } });
+    assert_eq!(r.provider.calls(), 0);
+}
+
+#[tokio::test]
+async fn test_r219_an_accepted_contradiction_no_longer_stops_the_task() {
+    let mut questions = QuestionStore::default();
+    let id = questions.add(Some(TaskId::new("T-001")), QuestionKind::SpecConflict, "R-001 contradicts R-002".into(), None);
+    questions.answer(&id, QuestionAnswer::Pick(0)).unwrap();
+    let r = rig(happy_script(), vec![fail1(), pass1()], Opts { conflicts: vec![conflict(true)], questions, ..Opts::default() });
+    let outcome = r.run("T-001", Mode::Code).await.unwrap();
+    assert!(matches!(outcome, RunOutcome::TaskDone { .. }), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn test_r219_plan_and_review_runs_skip_the_cross_check() {
+    let r = rig(vec![Ok(say("looked"))], vec![fail1()], Opts { conflicts: vec![conflict(true)], ..Opts::default() });
+    r.run("T-001", Mode::Review).await.unwrap();
+    assert!(r.cross.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_r225_the_next_run_sees_the_answered_questions() {
+    let mut questions = QuestionStore::default();
+    questions.add(Some(TaskId::new("T-002")), QuestionKind::StepLimit, "not this task".into(), None);
+    questions.add(Some(TaskId::new("T-001")), QuestionKind::StepLimit, "not answered".into(), None);
+    let id = questions.add(Some(TaskId::new("T-001")), QuestionKind::StepLimit, "T-001 used its 10 steps without finishing.".into(), None);
+    assert_eq!(id, "Q-3");
+    questions.answer(&id, QuestionAnswer::Text("Keep going, and skip the README".into())).unwrap();
+    let r = rig(happy_script(), vec![fail1(), pass1()], Opts { questions, ..Opts::default() });
+    r.run("T-001", Mode::Code).await.unwrap();
+    let reqs = r.provider.requests.lock().unwrap();
+    let first = &reqs[0].messages[0].content;
+    for needle in ["Q-3", "T-001 used its 10 steps without finishing.", "Keep going, and skip the README"] {
+        assert!(first.contains(needle), "the first message should hold {needle:?}");
+    }
+    assert!(!first.contains("not this task") && !first.contains("not answered"));
+}
+
+const WC_START: &str = "def count(s):\n    return 0\n";
+
+#[tokio::test]
+async fn test_r243_manual_mode_asks_before_every_read() {
+    let script = vec![call("c1", "read_file", json!({"path": "wc.py"}))];
+    let broker = ScriptedBroker::new(&["Reject"]);
+    let opts = Opts {
+        permission_mode: PermissionMode::Manual,
+        broker: Some(broker.clone()),
+        files: vec![("wc.py", WC_START.into())],
+        ..Opts::default()
+    };
+    let mut r = rig(script, vec![fail1()], opts);
+    r.run("T-001", Mode::Code).await.unwrap();
+    let replies = r.tool_replies("c1");
+    assert!(replies.iter().any(|t| t.contains("did not allow")), "{replies:?}");
+    assert!(r.drain().iter().any(|e| matches!(e, RunEvent::ToolResult { call_id, ok: false, .. } if call_id == "c1")));
+
+    let broker = ScriptedBroker::new(&["Allow once"]);
+    let opts = Opts {
+        permission_mode: PermissionMode::Manual,
+        broker: Some(broker.clone()),
+        files: vec![("wc.py", WC_START.into())],
+        ..Opts::default()
+    };
+    let mut r = rig(vec![call("c1", "read_file", json!({"path": "wc.py"}))], vec![fail1()], opts);
+    r.run("T-001", Mode::Code).await.unwrap();
+    assert!(r.drain().iter().any(|e| matches!(e, RunEvent::ToolResult { call_id, ok: true, .. } if call_id == "c1")));
+    let asked = broker.asked();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].text.contains("read wc.py"), "{:?}", asked[0]);
+    assert_eq!(asked[0].options, vec!["Allow once".to_owned(), "Always allow".to_owned(), "Reject".to_owned()]);
+}
+
+/// An outside MCP tool as the hub registers it.
+struct Lookup;
+
+#[async_trait]
+impl Tool for Lookup {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "docs__lookup".into(),
+            description: "Look something up".into(),
+            input_schema: json!({"type": "object", "properties": {}}),
+        }
+    }
+    fn effect(&self) -> Effect {
+        Effect::Exec
+    }
+    fn actions(&self, _args: &serde_json::Value) -> Result<Vec<Action>, ToolError> {
+        Ok(vec![Action::CallTool { tool: "docs__lookup".into() }])
+    }
+    async fn call(&self, _args: serde_json::Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput { text: "found it".into(), files_touched: vec![], data: None })
+    }
+}
+
+#[tokio::test]
+async fn test_r243_auto_mode_asks_only_for_commands_and_outside_tools() {
+    let script = vec![
+        call("c1", "run_tests", json!({})),
+        call("c2", "read_file", json!({"path": "wc.py"})),
+        call("c3", "write_file", json!({"path": "wc.py", "content": WC})),
+        call("c4", "docs__lookup", json!({})),
+    ];
+    let broker = ScriptedBroker::new(&["Allow once"]);
+    let opts = Opts {
+        broker: Some(broker.clone()),
+        files: vec![("wc.py", WC_START.into())],
+        extra_tools: vec![Arc::new(Lookup)],
+        max_failures: 5,
+        ..Opts::default()
+    };
+    let mut r = rig(script, vec![fail1()], opts);
+    r.run("T-001", Mode::Code).await.unwrap();
+    let asked = broker.asked();
+    assert_eq!(asked.len(), 1, "only the outside tool asks: {asked:?}");
+    assert!(asked[0].text.contains("docs__lookup"));
+    let events = r.drain();
+    for id in ["c2", "c3", "c4"] {
+        assert!(events.iter().any(|e| matches!(e, RunEvent::ToolResult { call_id, ok: true, .. } if call_id == id)), "{id}");
+    }
+}
+
+const MCP_JSON: &str = r#"{"mcpServers": {"docs": {"command": "docs-mcp", "args": ["--stdio"]}}}"#;
+
+async fn plan_lookup(answers: &[&str]) -> (Rig, Arc<ScriptedBroker>) {
+    let broker = ScriptedBroker::new(answers);
+    let opts = Opts {
+        broker: Some(broker.clone()),
+        extra_tools: vec![Arc::new(Lookup)],
+        files: vec![(".rizzcode/mcp.json", MCP_JSON.into())],
+        ..Opts::default()
+    };
+    let r = rig(vec![call("c1", "docs__lookup", json!({}))], vec![fail1()], opts);
+    r.run("T-001", Mode::Plan).await.unwrap();
+    (r, broker)
+}
+
+fn mcp_json(r: &Rig) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(r.path(".rizzcode/mcp.json")).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn test_r245_always_allow_adds_the_tool_to_the_allowlist() {
+    let (mut r, broker) = plan_lookup(&["Always allow"]).await;
+    assert_eq!(broker.asked().len(), 1);
+    assert!(r.drain().iter().any(|e| matches!(e, RunEvent::ToolResult { call_id, ok: true, .. } if call_id == "c1")));
+    let json = mcp_json(&r);
+    assert_eq!(json["mcpServers"]["docs"]["allow"], json!(["lookup"]));
+    assert_eq!(json["mcpServers"]["docs"]["command"], "docs-mcp");
+}
+
+#[tokio::test]
+async fn test_r245_allow_once_and_reject() {
+    let (mut r, _) = plan_lookup(&["Allow once"]).await;
+    assert!(r.drain().iter().any(|e| matches!(e, RunEvent::ToolResult { call_id, ok: true, .. } if call_id == "c1")));
+    let unchanged: serde_json::Value = serde_json::from_str(MCP_JSON).unwrap();
+    assert_eq!(mcp_json(&r), unchanged);
+
+    let (mut r, _) = plan_lookup(&["Reject"]).await;
+    let replies = r.tool_replies("c1");
+    assert!(replies.iter().any(|t| t.contains("docs__lookup")), "{replies:?}");
+    assert!(!r.drain().iter().any(|e| matches!(e, RunEvent::ToolResult { call_id, ok: true, .. } if call_id == "c1")));
+
+    let (mut r, _) = plan_lookup(&[]).await;
+    assert!(!r.drain().iter().any(|e| matches!(e, RunEvent::ToolResult { call_id, ok: true, .. } if call_id == "c1")), "no user, no call");
+}
+
+const LOCK: &str = "rizzcode:lock";
+const UNLOCK: &str = "rizzcode:unlock";
+
+fn app_py(tax: &str) -> String {
+    format!("import math\n\n# {LOCK}\nTAX = {tax}\n# {UNLOCK}\n")
+}
+
+#[tokio::test]
+async fn test_r250_an_approved_path_lifts_its_lock_and_logs_it() {
+    let script = vec![call("c1", "run_tests", json!({})), call("c2", "write_file", json!({"path": "app.py", "content": app_py("0.25")}))];
+    let opts = Opts {
+        files: vec![("app.py", app_py("0.2")), (".rizzcode/approved.json", r#"{"specRevision": 1, "paths": ["app.py"]}"#.into())],
+        ..Opts::default()
+    };
+    let mut r = rig(script, vec![fail1()], opts);
+    r.run("T-001", Mode::Code).await.unwrap();
+    assert_eq!(std::fs::read_to_string(r.path("app.py")).unwrap(), app_py("0.25"));
+    let events = r.drain();
+    let lifted =
+        events.iter().position(|e| e == &RunEvent::LockLifted { path: PathBuf::from("app.py"), lines: Some((3, 5)) }).expect("LockLifted");
+    let relocked = events.iter().position(|e| e == &RunEvent::Relocked { path: PathBuf::from("app.py") }).expect("Relocked");
+    assert!(lifted < relocked);
+}
+
+#[tokio::test]
+async fn test_r255_a_run_warns_about_an_unclosed_lock_marker() {
+    let wc = format!("# {LOCK}\nA = 1\n# {UNLOCK}\n\n# {LOCK} the rest\nB = 2\n");
+    let mut r = rig(vec![Ok(say("looking"))], vec![fail1()], Opts { files: vec![("wc.py", wc)], ..Opts::default() });
+    r.run("T-001", Mode::Code).await.unwrap();
+    assert!(r.drain().iter().any(|e| matches!(e, RunEvent::Warning { text } if text.contains("wc.py:5"))));
+}
+
+/// A six-line `wc.py`.
+const WC6: &str = "def count(s):\n    return 0\n\n\ndef keep():\n    return 1\n";
+
+fn comment(path: &str, first: usize, last: usize, text: &str, action: CommentAction) -> AnchoredComment {
+    AnchoredComment { path: PathBuf::from(path), first, last, text: text.into(), action }
+}
+
+/// Everything but the system prompt in the model's first request.
+fn first_message(r: &Rig) -> String {
+    let reqs = r.provider.requests.lock().unwrap();
+    reqs[0].messages.iter().filter(|m| m.role != Role::System).map(|m| m.content.clone()).collect::<Vec<_>>().join("\n")
+}
+
+#[tokio::test]
+async fn test_r257_comments_go_into_the_first_message() {
+    let opts = Opts {
+        files: vec![("wc.py", WC6.into())],
+        comments: vec![
+            comment("wc.py", 1, 2, "use split()", CommentAction::Queue),
+            comment("wc.py", 4, 5, "keep the signature", CommentAction::Queue),
+        ],
+        ..Opts::default()
+    };
+    let r = rig(happy_script(), vec![fail1(), pass1()], opts);
+    r.run("T-001", Mode::Code).await.unwrap();
+    let first = first_message(&r);
+    let a = first.find("Comment on wc.py:1-2: use split()").unwrap_or_else(|| panic!("{first}"));
+    let b = first.find("Comment on wc.py:4-5: keep the signature").unwrap_or_else(|| panic!("{first}"));
+    assert!(a < b, "in the order given");
+    assert!(first[a..b].contains("def count(s):\n    return 0"), "{first}");
+    assert!(!first.contains("Edit only"), "{first}");
+}
+
+#[tokio::test]
+async fn test_r257_an_edit_comment_names_its_scope() {
+    let opts = Opts {
+        files: vec![("wc.py", WC6.into())],
+        comments: vec![comment("wc.py", 1, 2, "use split()", CommentAction::Edit)],
+        ..Opts::default()
+    };
+    let r = rig(happy_script(), vec![fail1(), pass1()], opts);
+    r.run("T-001", Mode::Code).await.unwrap();
+    let first = first_message(&r);
+    assert!(first.contains("Comment on wc.py:1-2: use split()") && first.contains("Edit only wc.py lines 1-2."), "{first}");
+}
+
+/// A tool that deletes a file.
+struct DeleteFile;
+
+#[async_trait]
+impl Tool for DeleteFile {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "delete_file".into(),
+            description: "Delete a file".into(),
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}),
+        }
+    }
+    fn effect(&self) -> Effect {
+        Effect::Write
+    }
+    fn actions(&self, args: &serde_json::Value) -> Result<Vec<Action>, ToolError> {
+        Ok(vec![Action::Delete { path: PathBuf::from(args["path"].as_str().unwrap_or_default()) }])
+    }
+    async fn call(&self, args: serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let path = args["path"].as_str().unwrap_or_default().to_owned();
+        std::fs::remove_file(ctx.root.join(&path)).map_err(|e| ToolError::Failed(e.to_string()))?;
+        Ok(ToolOutput { text: format!("deleted {path}"), files_touched: vec![PathBuf::from(path)], data: None })
+    }
+}
+
+#[tokio::test]
+async fn test_r258_an_edit_comment_limits_writes_to_its_lines() {
+    let inside = "def count(s):\n    words = s.split()\n    return len(words)\n\n\ndef keep():\n    return 1\n";
+    let line5 = "def count(s):\n    return 0\n\n\ndef kept():\n    return 1\n";
+    let script = vec![
+        call("c1", "run_tests", json!({})),
+        call("c2", "write_file", json!({"path": "wc.py", "content": line5})),
+        call("c3", "write_file", json!({"path": "notes.md", "content": "notes\n"})),
+        call("c4", "delete_file", json!({"path": "wc.py"})),
+        call("c5", "write_file", json!({"path": "wc.py", "content": inside})),
+    ];
+    let opts = Opts {
+        files: vec![("wc.py", WC6.into())],
+        comments: vec![comment("wc.py", 1, 2, "use split()", CommentAction::Edit)],
+        extra_tools: vec![Arc::new(DeleteFile)],
+        max_failures: 10,
+        ..Opts::default()
+    };
+    let mut r = rig(script, vec![fail1(), fail1(), fail1()], opts);
+    r.run("T-001", Mode::Code).await.unwrap();
+    let out_of_scope = Refusal::OutOfScope { path: PathBuf::from("wc.py"), lines: (1, 2) };
+    let events = r.drain();
+    for id in ["c2", "c3", "c4"] {
+        assert!(
+            events.contains(&RunEvent::GateRefused { call_id: Some(id.into()), refusal: out_of_scope.clone() }),
+            "{id} is out of scope: {events:?}"
+        );
+    }
+    assert!(!r.path("notes.md").exists());
+    assert_eq!(std::fs::read_to_string(r.path("wc.py")).unwrap(), inside, "the in-scope write is allowed");
+    let text = out_of_scope.to_string();
+    assert!(text.contains("wc.py") && text.contains("lines 1-2"), "{text}");
+}
+
+#[tokio::test]
+async fn test_r258_a_scoped_edit_still_needs_red() {
+    let inside = "def count(s):\n    return len(s.split())\n\n\ndef keep():\n    return 1\n";
+    let script = vec![call("c1", "write_file", json!({"path": "wc.py", "content": inside}))];
+    let opts = Opts {
+        files: vec![("wc.py", WC6.into())],
+        comments: vec![comment("wc.py", 1, 2, "use split()", CommentAction::Edit)],
+        ..Opts::default()
+    };
+    let mut r = rig(script, vec![fail1()], opts);
+    r.run("T-001", Mode::Code).await.unwrap();
+    assert!(r.drain().contains(&RunEvent::GateRefused { call_id: Some("c1".into()), refusal: Refusal::NoRedTest }));
+    assert_eq!(std::fs::read_to_string(r.path("wc.py")).unwrap(), WC6);
 }

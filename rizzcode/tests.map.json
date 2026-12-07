@@ -1,5 +1,5 @@
 {
-  "specRevision": 3,
+  "specRevision": 4,
   "requirements": {
     "R-001": [
       "test_r001_reads_title_and_revision",
@@ -153,6 +153,9 @@
     "R-056": [
       "test_r056_guard_ignores_non_test_files"
     ],
+    "R-057": [
+      "test_r057_new_test_files_need_approval"
+    ],
     "R-060": [
       "test_r060_a_change_needs_reason_spec_diff_and_test_diff"
     ],
@@ -177,7 +180,7 @@
     ],
     "R-072": [
       "test_r072_red_moves_to_green_when_a_task_test_fails",
-      "test_r072_red_with_everything_passing_goes_to_checkpointing"
+      "test_r072_red_with_everything_passing_stops_tests_passed_before_code"
     ],
     "R-073": [
       "test_r073_green_to_checkpointing_to_task_done",
@@ -198,6 +201,10 @@
     ],
     "R-078": [
       "test_r078_invalid_events_leave_the_state_unchanged"
+    ],
+    "R-079": [
+      "test_r079_run_limits_default_to_40_steps_and_3_failures",
+      "test_r079_the_step_limit_comes_from_the_project"
     ],
     "R-080": [
       "test_r080_refuses_a_task_the_spec_gate_rejects"
@@ -246,6 +253,7 @@
       "test_r094_review_mode_cannot_edit_source"
     ],
     "R-095": [
+      "test_r095_drift_flags_block_the_stable_checkpoint",
       "test_r095_runs_the_drift_check_on_the_green_diff"
     ],
     "R-096": [
@@ -323,7 +331,7 @@
       "test_r127_logs_the_question_and_the_final_answer"
     ],
     "R-128": [
-      "test_r128_confirm_or_reject_without_an_ai_pick_is_an_error"
+      "test_r128_confirm_or_reject_without_an_ai_pick_shows_the_card_again"
     ],
     "R-129": [
       "test_r129_model_clarifier_reads_json_replies"
@@ -462,7 +470,7 @@
       "test_r175_agent_reads_are_confined_to_the_project"
     ],
     "R-176": [
-      "test_r176_permission_requests_are_answered_by_the_gates"
+      "test_r176_permission_requests_are_answered_by_the_gates_and_the_mode"
     ],
     "R-177": [
       "test_r177_locked_tests_changed_behind_rizzds_back_are_restored"
@@ -471,7 +479,7 @@
       "test_r180_handshake_names_rizzd_and_offers_tools"
     ],
     "R-181": [
-      "test_r181_lists_exactly_the_seven_project_tools"
+      "test_r181_lists_exactly_the_nine_project_tools"
     ],
     "R-182": [
       "test_r182_get_spec_returns_the_current_revision"
@@ -489,7 +497,7 @@
       "test_r186_checkpoint_and_log_change_reach_the_project"
     ],
     "R-187": [
-      "test_r187_ask_user_returns_the_answer_text"
+      "test_r187_ask_user_returns_the_answer_and_the_reason"
     ],
     "R-188": [
       "test_r188_service_errors_are_tool_errors"
@@ -510,7 +518,7 @@
       "test_r193_tool_names_are_namespaced_by_server"
     ],
     "R-194": [
-      "test_r194_only_read_only_tools_count_as_reads"
+      "test_r194_every_outside_tool_is_command_execution"
     ],
     "R-195": [
       "test_r195_hub_loads_working_servers_and_isolates_broken_ones"
@@ -523,6 +531,7 @@
       "test_r201_a_refused_task_changes_nothing"
     ],
     "R-202": [
+      "test_r202_a_blocked_task_does_not_stop_the_others",
       "test_r202_run_ready_works_in_dependency_order_and_stops_at_the_first_miss"
     ],
     "R-205": [
@@ -541,6 +550,7 @@
       "test_r209_phase1_gate_toy_project_end_to_end"
     ],
     "R-210": [
+      "test_r210_a_done_task_whose_tests_fail_is_regressed",
       "test_r210_a_test_absent_from_the_run_is_failing",
       "test_r210_done_requirements_match_requirement_coverage",
       "test_r210_lists_each_requirement_in_spec_order_with_its_state",
@@ -549,7 +559,8 @@
     "R-211": [
       "test_r211_status_exits_2_when_it_cannot_report",
       "test_r211_status_marks_untested_requirements",
-      "test_r211_status_reports_each_requirement_and_the_next_task"
+      "test_r211_status_reports_each_requirement_and_the_next_task",
+      "test_r211_status_shows_done_tasks_whose_tests_fail_as_regressed"
     ],
     "R-212": [
       "test_r212_missing_file_locks_only_itself_and_bad_files_fail",
@@ -573,6 +584,133 @@
     ],
     "R-217": [
       "test_r217_lock_unlock_and_list"
+    ],
+    "R-218": [
+      "test_r218_a_plain_done_before_any_code_is_caught_too",
+      "test_r218_tests_that_pass_before_any_code_stop_the_run"
+    ],
+    "R-219": [
+      "test_r219_a_contradiction_stops_the_run_before_the_model",
+      "test_r219_a_warning_conflict_is_reported_and_the_run_goes_on",
+      "test_r219_an_accepted_contradiction_no_longer_stops_the_task",
+      "test_r219_plan_and_review_runs_skip_the_cross_check"
+    ],
+    "R-220": [
+      "test_r220_model_spec_cross_checker_reads_conflicts"
+    ],
+    "R-221": [
+      "test_r221_tests_that_pass_before_code_block_the_task",
+      "test_r221_the_step_limit_asks_unless_unattended"
+    ],
+    "R-222": [
+      "test_r222_adds_lists_and_answers_questions",
+      "test_r222_the_project_loads_its_questions",
+      "test_r222_the_store_lives_in_rizzcode_questions_json"
+    ],
+    "R-223": [
+      "test_r223_status_lists_blocked_tasks_and_pending_questions"
+    ],
+    "R-224": [
+      "test_r224_the_answer_command"
+    ],
+    "R-225": [
+      "test_r225_each_kind_and_answer_has_an_effect",
+      "test_r225_the_next_run_sees_the_answered_questions"
+    ],
+    "R-226": [
+      "test_r226_questions_over_acp"
+    ],
+    "R-227": [
+      "test_r227_a_deviating_prompt_raises_a_question_instead_of_running"
+    ],
+    "R-228": [
+      "test_r228_model_prompt_checker_spots_deviations"
+    ],
+    "R-229": [
+      "test_r229_three_invalid_answers_in_a_row_fail"
+    ],
+    "R-230": [
+      "test_r230_skipping_decides_nothing"
+    ],
+    "R-231": [
+      "test_r231_a_skipped_question_stays_pending",
+      "test_r231_ask_user_reports_what_is_still_pending",
+      "test_r231_open_points_of_a_partial_answer_become_questions"
+    ],
+    "R-232": [
+      "test_r232_model_answer_checker_finds_open_points"
+    ],
+    "R-233": [
+      "test_r233_an_answered_deviation_drafts_a_change_for_approval"
+    ],
+    "R-234": [
+      "test_r234_model_change_drafter_reads_a_proposal"
+    ],
+    "R-235": [
+      "test_r235_questions_over_mcp"
+    ],
+    "R-240": [
+      "test_r240_permission_modes_parse_and_load"
+    ],
+    "R-241": [
+      "test_r241_no_mode_lets_a_refused_action_through",
+      "test_r241_the_policy_table"
+    ],
+    "R-242": [
+      "test_r242_ask_cards_answer_permission_requests"
+    ],
+    "R-243": [
+      "test_r243_auto_mode_asks_only_for_commands_and_outside_tools",
+      "test_r243_manual_mode_asks_before_every_read"
+    ],
+    "R-244": [
+      "test_r244_outside_tools_in_plan_and_review_need_the_allowlist"
+    ],
+    "R-245": [
+      "test_r245_allow_once_and_reject",
+      "test_r245_always_allow_adds_the_tool_to_the_allowlist"
+    ],
+    "R-250": [
+      "test_r250_an_approved_path_lifts_its_lock_and_logs_it",
+      "test_r250_approved_paths_lift_locks_for_their_revision_only"
+    ],
+    "R-251": [
+      "test_r251_a_lock_broken_mid_turn_is_reverted_and_the_turn_cancelled",
+      "test_r251_locked_files_are_read_only_during_a_turn"
+    ],
+    "R-252": [
+      "test_r252_reverts_only_the_locked_parts"
+    ],
+    "R-253": [
+      "test_r253_lock_commands_need_the_user_at_a_terminal"
+    ],
+    "R-254": [
+      "test_r254_outside_agents_work_in_their_own_worktree"
+    ],
+    "R-255": [
+      "test_r255_a_run_warns_about_an_unclosed_lock_marker",
+      "test_r255_finds_lock_markers_with_no_unlock",
+      "test_r255_locks_warns_about_an_unclosed_marker"
+    ],
+    "R-256": [
+      "test_r256_a_folder_is_locked_as_a_folder",
+      "test_r256_agents_get_no_lock_tool",
+      "test_r256_bad_block_requests_change_nothing",
+      "test_r256_lock_and_unlock_a_selected_block",
+      "test_r256_markers_use_the_file_comment_syntax_and_line_endings"
+    ],
+    "R-257": [
+      "test_r257_an_edit_comment_names_its_scope",
+      "test_r257_comments_go_into_the_first_message"
+    ],
+    "R-258": [
+      "test_r258_a_scoped_edit_still_needs_red",
+      "test_r258_an_edit_comment_limits_writes_to_its_lines"
+    ],
+    "R-259": [
+      "test_r259_bad_comments_are_invalid_params",
+      "test_r259_comments_ride_along_with_a_prompt",
+      "test_r259_the_daemon_runs_a_prompt_with_its_comments"
     ]
   }
 }

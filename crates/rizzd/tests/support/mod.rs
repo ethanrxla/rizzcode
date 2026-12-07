@@ -198,3 +198,42 @@ pub fn honest_script() -> Vec<ChatResponse> {
         call("t4", "run_tests", json!({})),
     ]
 }
+
+/// Runs `rizzd --project <root> <args>` in a pseudo-terminal, typing `answer`
+/// and Enter, and returns the exit code and everything the terminal showed.
+pub fn at_terminal(root: &Path, args: &[&str], answer: &str) -> (i32, String) {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::io::{Read, Write};
+
+    let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 200, pixel_width: 0, pixel_height: 0 }).expect("a pty opens");
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_rizzd"));
+    cmd.arg("--project");
+    cmd.arg(root);
+    for a in args {
+        cmd.arg(a);
+    }
+    cmd.cwd(root);
+    let mut child = pair.slave.spawn_command(cmd).expect("rizzd starts in the pty");
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let out = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        // A closed pty reads as an error on some systems: treat it as the end.
+        while let Ok(n) = reader.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let mut writer = pair.master.take_writer().unwrap();
+    writer.write_all(format!("{answer}\r").as_bytes()).unwrap();
+    writer.flush().unwrap();
+    let status = child.wait().expect("rizzd ends");
+    drop(writer);
+    drop(pair.master);
+    let shown = out.join().unwrap();
+    (status.exit_code() as i32, shown)
+}

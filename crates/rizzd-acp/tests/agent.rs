@@ -4,6 +4,7 @@ mod support;
 
 use async_trait::async_trait;
 use rizzd_acp::agent::serve;
+use rizzd_core::comments::{AnchoredComment, CommentAction};
 use rizzd_core::events::{EventSink, RunEvent};
 use rizzd_core::gates::Refusal;
 use rizzd_core::host::{HostError, SessionHost, TurnEnd};
@@ -23,6 +24,7 @@ struct FakeHost {
     end: Mutex<Option<TurnEnd>>,
     cancelled: Mutex<Vec<SessionKey>>,
     cancel_signal: Notify,
+    commented: Mutex<Vec<(String, Vec<AnchoredComment>)>>,
 }
 
 #[async_trait]
@@ -50,6 +52,20 @@ impl SessionHost for FakeHost {
     async fn cancel(&self, session: &SessionKey) {
         self.cancelled.lock().unwrap().push(session.clone());
         self.cancel_signal.notify_one();
+    }
+
+    async fn prompt_with_comments(
+        &self,
+        session: &SessionKey,
+        mode: Mode,
+        text: String,
+        comments: Vec<AnchoredComment>,
+        events: EventSink,
+    ) -> Result<TurnEnd, HostError> {
+        if !comments.is_empty() {
+            self.commented.lock().unwrap().push((text.clone(), comments));
+        }
+        self.prompt(session, mode, text, events).await
     }
 }
 
@@ -201,4 +217,67 @@ async fn test_r167_unknown_methods_are_method_not_found() {
     let (mut peer, _host) = initialized().await;
     let r = peer.request(9, "session/teleport", json!({})).await;
     assert_eq!(r["error"]["code"], -32601, "{r}");
+}
+
+fn with_comments(text: &str, comments: Value) -> Value {
+    json!({"sessionId": "s-1", "prompt": [{"type": "text", "text": text}], "_meta": {"rizzcode": {"comments": comments}}})
+}
+
+#[tokio::test]
+async fn test_r259_comments_ride_along_with_a_prompt() {
+    let (mut peer, host) = with_session().await;
+    let comments = json!([
+        {"path": "/work/wc/wc.py", "lines": [1, 2], "text": "use split()"},
+        {"path": "app.py", "lines": [3, 5], "text": "round to cents", "action": "edit"}
+    ]);
+    let r = peer.request(2, "session/prompt", with_comments("count words", comments)).await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
+    let commented = host.commented.lock().unwrap().clone();
+    assert_eq!(
+        commented,
+        vec![(
+            "count words".to_owned(),
+            vec![
+                AnchoredComment {
+                    path: PathBuf::from("wc.py"),
+                    first: 1,
+                    last: 2,
+                    text: "use split()".into(),
+                    action: CommentAction::Queue
+                },
+                AnchoredComment {
+                    path: PathBuf::from("app.py"),
+                    first: 3,
+                    last: 5,
+                    text: "round to cents".into(),
+                    action: CommentAction::Edit
+                },
+            ]
+        )]
+    );
+
+    // Without comments the prompt reaches the host as before.
+    peer.request(3, "session/prompt", prompt("plain")).await;
+    assert_eq!(host.prompts.lock().unwrap().last().unwrap().2, "plain");
+    assert_eq!(host.commented.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn test_r259_bad_comments_are_invalid_params() {
+    let (mut peer, host) = with_session().await;
+    let bad = [
+        json!([{"path": "/etc/passwd", "lines": [1, 1], "text": "x"}]),
+        json!([{"path": "wc.py", "lines": [0, 1], "text": "x"}]),
+        json!([{"path": "wc.py", "lines": [5, 2], "text": "x"}]),
+        json!([{"path": "wc.py", "lines": [1, 2], "text": "x", "action": "delete"}]),
+        json!([
+            {"path": "wc.py", "lines": [1, 2], "text": "x", "action": "edit"},
+            {"path": "app.py", "lines": [1, 2], "text": "y", "action": "edit"}
+        ]),
+    ];
+    for (i, comments) in bad.into_iter().enumerate() {
+        let r = peer.request(10 + i as u64, "session/prompt", with_comments("go", comments.clone())).await;
+        assert_eq!(r["error"]["code"], -32602, "{comments}: {r}");
+    }
+    assert!(host.prompts.lock().unwrap().is_empty(), "nothing ran");
 }

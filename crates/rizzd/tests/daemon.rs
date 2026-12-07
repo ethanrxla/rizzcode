@@ -97,3 +97,31 @@ async fn test_r202_run_ready_works_in_dependency_order_and_stops_at_the_first_mi
         vec![("T-001".into(), TaskStatus::Done), ("T-002".into(), TaskStatus::Done), ("T-003".into(), TaskStatus::Todo)]
     );
 }
+
+#[tokio::test]
+async fn test_r202_a_blocked_task_does_not_stop_the_others() {
+    let project = wc_project(false);
+    let root = project.path();
+    write(root, "wc.py", WC_WORDS);
+    write(
+        root,
+        TASKS_PATH,
+        r#"{"tasks": [{"id": "T-001", "title": "Count words", "requirements": ["R-001"]}, {"id": "T-002", "title": "Count lines", "requirements": ["R-002"]}]}"#,
+    );
+    git(root, &["commit", "-q", "-am", "words already there, T-002 independent"]);
+    let script = vec![
+        // T-001: its tests already pass.
+        call("t1", "run_tests", serde_json::json!({})),
+        // T-002: red, then the lines code, then green.
+        call("t2", "run_tests", serde_json::json!({})),
+        call("w1", "write_file", serde_json::json!({"path": "wc.py", "content": WC_DONE})),
+        call("t3", "run_tests", serde_json::json!({})),
+    ];
+    let daemon = Daemon::open(root, options(WcModel::new(script))).await.unwrap();
+    let ran = daemon.run_ready().await.unwrap();
+    let ids: Vec<&str> = ran.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(ids, vec!["T-001", "T-002"]);
+    assert!(matches!(ran[0].1, RunOutcome::Blocked { .. }), "{:?}", ran[0].1);
+    assert!(matches!(ran[1].1, RunOutcome::TaskDone { .. }), "{:?}", ran[1].1);
+    assert_eq!(statuses(root), vec![("T-001".into(), TaskStatus::Blocked), ("T-002".into(), TaskStatus::Done)]);
+}

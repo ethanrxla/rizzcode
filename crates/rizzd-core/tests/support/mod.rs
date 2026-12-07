@@ -178,3 +178,51 @@ impl DriftChecker for FakeDrift {
         Ok(self.report.lock().unwrap().clone())
     }
 }
+
+/// A spec cross-checker that returns set conflicts and records its calls
+/// (the task's requirement IDs and the other requirement IDs).
+#[derive(Default)]
+pub struct FakeCrossCheck {
+    pub conflicts: Mutex<Vec<rizzd_core::agent::SpecConflict>>,
+    pub calls: Mutex<Vec<(Vec<rizzd_core::ids::ReqId>, Vec<rizzd_core::ids::ReqId>)>>,
+}
+
+#[async_trait]
+impl rizzd_core::agent::SpecCrossChecker for FakeCrossCheck {
+    async fn check(
+        &self,
+        task: &[Requirement],
+        others: &[Requirement],
+    ) -> Result<Vec<rizzd_core::agent::SpecConflict>, rizzd_core::agent::CheckError> {
+        self.calls.lock().unwrap().push((task.iter().map(|r| r.id).collect(), others.iter().map(|r| r.id).collect()));
+        Ok(self.conflicts.lock().unwrap().clone())
+    }
+}
+
+/// A broker that answers from a script ("Allow once", "Always allow", ...)
+/// and records every question; with the script empty it fails with `NoUser`.
+#[derive(Default)]
+pub struct ScriptedBroker {
+    pub answers: Mutex<VecDeque<String>>,
+    pub asked: Mutex<Vec<Question>>,
+}
+
+impl ScriptedBroker {
+    pub fn new(answers: &[&str]) -> Arc<Self> {
+        Arc::new(Self { answers: Mutex::new(answers.iter().map(|a| a.to_string()).collect()), asked: Mutex::new(vec![]) })
+    }
+    pub fn asked(&self) -> Vec<Question> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl QuestionBroker for ScriptedBroker {
+    async fn ask(&self, q: Question) -> Result<Answer, QuestionError> {
+        self.asked.lock().unwrap().push(q.clone());
+        match self.answers.lock().unwrap().pop_front() {
+            Some(text) => Ok(Answer::Given { question_id: q.id, text }),
+            None => Err(QuestionError::NoUser),
+        }
+    }
+}

@@ -1,4 +1,4 @@
-//! mcp.json and the MCP hub: R-190..R-195.
+//! mcp.json, its tool allowlist and the MCP hub: R-190..R-195.
 
 use rizzd_core::mode::{Action, Mode};
 use rizzd_core::tool::{Effect, ToolContext, ToolError};
@@ -21,8 +21,8 @@ fn echo_server() -> ServerEntry {
 fn test_r190_parses_stdio_and_http_servers() {
     let cfg = McpConfig::from_json(
         r#"{"mcpServers": {
-            "docs": {"command": "docs-mcp", "args": ["--stdio"], "env": {"LEVEL": "info"}},
-            "issues": {"url": "http://localhost:9000/mcp"},
+            "docs": {"command": "docs-mcp", "args": ["--stdio"], "env": {"LEVEL": "info"}, "allow": ["lookup"]},
+            "issues": {"url": "http://localhost:9000/mcp", "allow": ["*"]},
             "bare": {"command": "bare-mcp"}
         }}"#,
     )
@@ -37,6 +37,14 @@ fn test_r190_parses_stdio_and_http_servers() {
     );
     assert_eq!(cfg.servers["issues"], ServerEntry::Http { url: "http://localhost:9000/mcp".into() });
     assert_eq!(cfg.servers["bare"], ServerEntry::Stdio { command: "bare-mcp".into(), args: vec![], env: BTreeMap::new() });
+    assert_eq!(cfg.allow["docs"], vec!["lookup".to_owned()]);
+    assert_eq!(cfg.allow["issues"], vec!["*".to_owned()]);
+    assert!(!cfg.allow.contains_key("bare"));
+    let allowlist = cfg.tool_allowlist();
+    assert!(allowlist.allows("docs__lookup"));
+    assert!(allowlist.allows("issues__create_issue"));
+    assert!(!allowlist.allows("docs__mutate"));
+    assert!(!allowlist.allows("bare__x"));
     assert_eq!(McpConfig::from_json("{}").unwrap(), McpConfig::default());
 }
 
@@ -75,8 +83,8 @@ fn test_r193_tool_names_are_namespaced_by_server() {
 }
 
 #[test]
-fn test_r194_only_read_only_tools_count_as_reads() {
-    assert_eq!(effect_from_annotations(Some(true)), Effect::Read);
+fn test_r194_every_outside_tool_is_command_execution() {
+    assert_eq!(effect_from_annotations(Some(true)), Effect::Exec, "readOnlyHint alone is not trusted");
     assert_eq!(effect_from_annotations(Some(false)), Effect::Exec);
     assert_eq!(effect_from_annotations(None), Effect::Exec);
 }
@@ -89,7 +97,7 @@ async fn test_r195_hub_loads_working_servers_and_isolates_broken_ones() {
         "broken".to_owned(),
         ServerEntry::Stdio { command: "rizzd-test-no-such-mcp-server".into(), args: vec![], env: BTreeMap::new() },
     );
-    let hub = McpHub::start(&McpConfig { servers }).await;
+    let hub = McpHub::start(&McpConfig { servers, ..Default::default() }).await;
 
     assert_eq!(hub.status("docs"), Some(ServerStatus::Ready { tools: 2 }));
     assert!(matches!(hub.status("broken"), Some(ServerStatus::Failed { .. })));
@@ -102,11 +110,11 @@ async fn test_r195_hub_loads_working_servers_and_isolates_broken_ones() {
 
     let lookup = tools.iter().find(|t| t.spec().name == "docs__lookup").unwrap();
     let mutate = tools.iter().find(|t| t.spec().name == "docs__mutate").unwrap();
-    assert_eq!(lookup.effect(), Effect::Read);
+    assert_eq!(lookup.effect(), Effect::Exec);
     assert_eq!(mutate.effect(), Effect::Exec);
     assert_eq!(lookup.spec().input_schema["required"], json!(["q"]));
-    assert_eq!(lookup.actions(&json!({"q": "x"})).unwrap(), vec![]);
-    assert_eq!(mutate.actions(&json!({})).unwrap(), vec![Action::Exec { command: "docs__mutate".into() }]);
+    assert_eq!(lookup.actions(&json!({"q": "x"})).unwrap(), vec![Action::CallTool { tool: "docs__lookup".into() }]);
+    assert_eq!(mutate.actions(&json!({})).unwrap(), vec![Action::CallTool { tool: "docs__mutate".into() }]);
 
     let dir = tempfile::tempdir().unwrap();
     let ctx = ToolContext { root: dir.path().to_path_buf(), mode: Mode::Code };

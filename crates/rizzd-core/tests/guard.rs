@@ -1,4 +1,4 @@
-//! The test guard: R-051..R-056.
+//! The test guard: R-051..R-057.
 
 use rizzd_core::gates::{GateDecision, Refusal};
 use rizzd_core::guard::{EditKind, TestGuard, TestLock, skip_markers};
@@ -130,7 +130,36 @@ fn test_r055_new_test_file_with_a_skip_marker_is_refused() {
         g.check_edit(Path::new(p), EditKind::Create, Some("import pytest\n@pytest.mark.skip\ndef test_r009(): pass\n")),
         GateDecision::refuse(Refusal::SkipMarker { path: p.into(), marker: "@pytest.mark.skip".into() })
     );
+    let mut g = g;
+    g.approve(p);
+    assert_eq!(
+        g.check_edit(Path::new(p), EditKind::Create, Some("import pytest\n@pytest.mark.skip\ndef test_r009(): pass\n")),
+        GateDecision::refuse(Refusal::SkipMarker { path: p.into(), marker: "@pytest.mark.skip".into() }),
+        "approval never lets a skip marker in"
+    );
     assert_eq!(g.check_edit(Path::new(p), EditKind::Create, Some("def test_r009_new():\n    assert False\n")), GateDecision::Allow);
+}
+
+#[test]
+fn test_r057_new_test_files_need_approval() {
+    let mut g = guard();
+    let new_test = "rizzcode/tests/test_new.py";
+    let new_conf = "pkg/conftest.py";
+    for p in [new_test, new_conf] {
+        let refusal = Refusal::TestNotApproved { path: p.into() };
+        assert_eq!(
+            g.check_edit(Path::new(p), EditKind::Create, Some("def test_r009_new():\n    assert False\n")),
+            GateDecision::refuse(refusal.clone())
+        );
+        let text = refusal.to_string();
+        assert!(text.contains(p) && text.contains("approv"), "{text}");
+    }
+    g.approve(new_test);
+    assert_eq!(g.check_edit(Path::new(new_test), EditKind::Create, Some("def test_r009_new():\n    assert False\n")), GateDecision::Allow);
+    assert_eq!(
+        g.check_edit(Path::new(new_conf), EditKind::Create, Some("import sys\n")),
+        GateDecision::refuse(Refusal::TestNotApproved { path: new_conf.into() })
+    );
 }
 
 #[test]
