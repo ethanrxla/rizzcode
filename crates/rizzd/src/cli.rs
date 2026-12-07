@@ -250,6 +250,10 @@ async fn run_tasks(root: &Path, task: Option<String>) -> Exit {
                 all_done = false;
                 println!("{id}: stopped: {}", serde_json::to_string(reason).unwrap_or_default());
             }
+            RunOutcome::Blocked { question } => {
+                all_done = false;
+                println!("{id}: blocked on {question}");
+            }
         }
     }
     Ok(if all_done { 0 } else { 1 })

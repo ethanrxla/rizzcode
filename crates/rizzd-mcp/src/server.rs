@@ -176,6 +176,8 @@ impl RizzServer {
                 s.ask_user(question).await.map(|answer| match answer {
                     Answer::Given { text, .. } => json!({"answer": text}),
                     Answer::Decided { pick, .. } => json!({"answer": pick}),
+                    // Pending clarifying questions (R-231): scaffold, implemented after the r4 lock.
+                    Answer::Skipped { .. } => json!({}),
                 })
             }
             "log_change" => {

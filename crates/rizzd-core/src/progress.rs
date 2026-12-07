@@ -4,7 +4,7 @@
 //! by the same rule as requirement coverage, with the next ready task.
 //! `rizzd status` prints it (R-211).
 
-use crate::ids::{ReqId, TestName};
+use crate::ids::{ReqId, TaskId, TestName};
 use crate::project::{Task, TaskList};
 use crate::results::TestResults;
 use crate::spec::MasterSpec;
@@ -36,6 +36,8 @@ pub struct Progress {
     pub revision: u32,
     /// Every requirement, in spec order.
     pub requirements: Vec<RequirementProgress>,
+    /// Tasks marked done whose requirements are not all `Done`, in file order (R-210).
+    pub regressed: Vec<TaskId>,
     /// `TaskList::next_ready`, or `None`.
     pub next_task: Option<Task>,
 }
@@ -74,5 +76,6 @@ pub fn progress_report(spec: &MasterSpec, map: &TestMap, results: &TestResults, 
             RequirementProgress { id: r.id, title: r.title.clone(), state }
         })
         .collect();
-    Progress { revision: spec.revision, requirements, next_task: tasks.next_ready().cloned() }
+    // Regressed tasks (R-210, r4): scaffold, implemented after the r4 lock.
+    Progress { revision: spec.revision, requirements, regressed: Vec::new(), next_task: tasks.next_ready().cloned() }
 }

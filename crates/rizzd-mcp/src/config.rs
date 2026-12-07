@@ -29,6 +29,9 @@ pub enum ServerEntry {
 pub struct McpConfig {
     #[serde(rename = "mcpServers", default)]
     pub servers: BTreeMap<String, ServerEntry>,
+    /// Each server's `allow` list: its tools allowed in Plan and Review modes (R-190).
+    #[serde(skip)]
+    pub allow: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -46,13 +49,18 @@ pub enum McpConfigError {
 }
 
 impl McpConfig {
+    /// The Plan/Review tool allowlist built from the `allow` lists (R-190, R-244).
+    pub fn tool_allowlist(&self) -> rizzd_core::mode::ToolAllowlist {
+        todo!("R-190: scaffold, implemented after the r4 lock")
+    }
+
     pub fn from_json(src: &str) -> Result<Self, McpConfigError> {
         let invalid = |e: String| McpConfigError::Invalid(e);
         let raw: serde_json::Value = serde_json::from_str(src).map_err(|e| invalid(e.to_string()))?;
         let top = raw.as_object().ok_or_else(|| invalid("the top level is not an object".into()))?;
         let mut servers = BTreeMap::new();
         let Some(entries) = top.get("mcpServers") else {
-            return Ok(Self { servers });
+            return Ok(Self { servers, ..Self::default() });
         };
         let entries = entries.as_object().ok_or_else(|| invalid("\"mcpServers\" is not an object".into()))?;
         for (name, entry) in entries {
@@ -67,7 +75,7 @@ impl McpConfig {
             let parsed: ServerEntry = serde_json::from_value(entry.clone()).map_err(|e| invalid(format!("server {name:?}: {e}")))?;
             servers.insert(name.clone(), parsed);
         }
-        Ok(Self { servers })
+        Ok(Self { servers, ..Self::default() })
     }
 
     /// `<root>/.rizzcode/mcp.json`; a missing file is an empty config.

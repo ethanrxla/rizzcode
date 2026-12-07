@@ -182,7 +182,8 @@ impl GitCheckpointer {
                 Err(e) => return Err(CheckpointError::Io(format!("{}: {e}", path.display()))),
             }
         }
-        Ok(Restored { checkpoint: info, chat_state })
+        // Listing kept files (R-147, r4): scaffold, implemented after the r4 lock.
+        Ok(Restored { checkpoint: info, chat_state, kept: Vec::new() })
     }
 
     /// Restore `target`, removing files that only later checkpoints of its run hold.

@@ -35,6 +35,8 @@ pub struct CheckpointInfo {
 pub struct Restored {
     pub checkpoint: CheckpointInfo,
     pub chat_state: serde_json::Value,
+    /// Files no checkpoint of the run holds, kept by the restore, ascending (R-147).
+    pub kept: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

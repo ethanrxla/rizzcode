@@ -7,9 +7,10 @@
 pub mod cli;
 
 use async_trait::async_trait;
-use rizzd_core::agent::{AgentLoop, LoopDeps, LoopError, ModelDriftChecker, RunOutcome};
+use rizzd_core::agent::{AgentLoop, LoopDeps, LoopError, ModelDriftChecker, ModelSpecCrossChecker, RunOutcome};
 use rizzd_core::change::{ChangeFlow, ChangeProposal};
 use rizzd_core::checkpoint::{CheckpointInfo, CheckpointInput, Checkpointer};
+use rizzd_core::deviation::{ChangeDrafter, PromptChecker};
 use rizzd_core::events::{EventSink, RunEvent};
 use rizzd_core::host::{
     HostError, LogChange, ProjectServices, ProposalReceipt, ServiceError, SessionHost, SpecSnapshot, TestReport, TurnEnd,
@@ -18,6 +19,7 @@ use rizzd_core::ids::{RunId, SessionKey, TaskId};
 use rizzd_core::log::{ChangelogEntry, RunLog, promote_to_changelog, today_utc};
 use rizzd_core::mode::Mode;
 use rizzd_core::model::{ModelProvider, Router};
+use rizzd_core::pending::AnswerChecker;
 use rizzd_core::project::{Project, ProjectError, ROUTER_PATH, Task, TaskStatus};
 use rizzd_core::questions::{
     Answer, InteractiveBroker, ModelClarifier, Question, QuestionBroker, QuestionCard, QuestionError, UserChannel, UserResponse,
@@ -79,6 +81,14 @@ struct Inner {
     /// Each ACP session's token for the prompt running in it.
     sessions: Mutex<HashMap<String, CancellationToken>>,
     counter: AtomicU64,
+    /// `rizzd run --unattended`: no one answers, so the step limit stops the run (R-221).
+    unattended: std::sync::atomic::AtomicBool,
+    /// Checks ACP prompts against the spec (R-227); the model checker when unset.
+    prompt_checker: Mutex<Option<Arc<dyn PromptChecker>>>,
+    /// Drafts spec changes from answers (R-233); the model drafter when unset.
+    change_drafter: Mutex<Option<Arc<dyn ChangeDrafter>>>,
+    /// Finds what an answer leaves open (R-231); the model checker when unset.
+    answer_checker: Mutex<Option<Arc<dyn AnswerChecker>>>,
 }
 
 impl Daemon {
@@ -112,6 +122,10 @@ impl Daemon {
             proposals: Mutex::new(BTreeMap::new()),
             sessions: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(0),
+            unattended: std::sync::atomic::AtomicBool::new(false),
+            prompt_checker: Mutex::new(None),
+            change_drafter: Mutex::new(None),
+            answer_checker: Mutex::new(None),
         };
         Ok(Self { inner: Arc::new(inner) })
     }
@@ -146,6 +160,26 @@ impl Daemon {
 
     pub fn host(&self) -> Arc<dyn SessionHost> {
         self.inner.clone()
+    }
+
+    /// Run with no one to answer: the step limit stops a run instead of raising a question (R-221).
+    pub fn set_unattended(&mut self, unattended: bool) {
+        self.inner.unattended.store(unattended, Ordering::Relaxed);
+    }
+
+    /// Use `checker` for ACP prompts instead of the model prompt checker (R-227).
+    pub fn set_prompt_checker(&mut self, checker: Arc<dyn PromptChecker>) {
+        *self.inner.prompt_checker.lock().unwrap_or_else(|e| e.into_inner()) = Some(checker);
+    }
+
+    /// Use `drafter` for answered questions instead of the model change drafter (R-233).
+    pub fn set_change_drafter(&mut self, drafter: Arc<dyn ChangeDrafter>) {
+        *self.inner.change_drafter.lock().unwrap_or_else(|e| e.into_inner()) = Some(drafter);
+    }
+
+    /// Use `checker` to find what answers leave open instead of the model answer checker (R-231).
+    pub fn set_answer_checker(&mut self, checker: Arc<dyn AnswerChecker>) {
+        *self.inner.answer_checker.lock().unwrap_or_else(|e| e.into_inner()) = Some(checker);
     }
 }
 
@@ -221,6 +255,7 @@ impl Inner {
             checkpointer: self.checkpointer.clone(),
             questions: Arc::new(questions),
             drift: Arc::new(ModelDriftChecker { router: self.router.clone() }),
+            spec_check: Arc::new(ModelSpecCrossChecker { router: self.router.clone() }),
             events,
         };
         // The loop and its event sinks drop at the end of this statement, so
@@ -354,6 +389,8 @@ impl SessionHost for Inner {
             RunOutcome::Refused { refusal } => TurnEnd::Refused { refusal },
             RunOutcome::Stopped { reason: StopReason::Cancelled } => TurnEnd::Cancelled,
             RunOutcome::Stopped { .. } => TurnEnd::Completed,
+            // Questions over ACP (R-226): scaffold, implemented after the r4 lock.
+            RunOutcome::Blocked { question } => TurnEnd::NeedsUser { question },
         })
     }
 
